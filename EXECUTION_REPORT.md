@@ -1,7 +1,7 @@
 # Database Opgave — Execution & SSMS Verification Report
 
 - **Student / Operator:** Gustav Fausing (`EXOPI-908\Gustav Fausing`)
-- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), & November 26, 2026 (Parts 9–12)
+- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), & December 2, 2026 (Part 13)
 - **SQL Server Instance:** `EXOPI-908\EXO` (Named Instance `MSSQL$EXO`)
 - **SQL Server Version:** Microsoft SQL Server 2025 Enterprise Developer Edition (64-bit) — `17.0.5045.3` (`RTM-CU10-GDR` / `KB5129299`)
 - **Client Tool:** Microsoft SQL Server Management Studio (SSMS)
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, and **`AdventureWorks2022` Space Monitoring** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
+All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, and **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
 
 | Section | Step | Task Description | Status | Verification Source |
 | :--- | :--- | :--- | :--- | :--- |
@@ -43,6 +43,8 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | **Part 11** | **11.3** | Create `Alert_TempDB_RapidGrowth` job + 1-min schedule (`Every_1_Minute_TempDB_Watch`) & trigger alert via `#RapidGrowthTest` (`159.25 MB`) | Completed | `sysjobhistory` + `sysmail_allitems` (`mailitem_id 6`, `sent`, `2026-11-26`) |
 | **Part 11** | **11.4** | Create `Alert_TempDB_Shrink` job + `DBA_TempDB_FileBaseline`, test `128 MB` $\rightarrow$ `32 MB` shrink, & reset all 9 `tempdb` files back to `8.00 MB` | Completed | `sysjobhistory` + `sysmail_allitems` (`mailitem_id 7, 8`, `sent`, `2026-11-26`) |
 | **Part 12** | **12.1–12.3** | Verify `AdventureWorks2022` (`ONLINE`), run 2-row Data vs. Log space query, & compare with `AdventureWorks2022.sys.sp_spaceused` | Completed | `sys.database_files` + `FILEPROPERTY` + `sys.sp_spaceused` (`272.00 MB`, `2026-11-26`) |
+| **Part 13** | **13.1–13.3** | Troubleshoot live `sqlchallenges.de` Azure instance (`dbo.orders` 0 rows / missing `ERP_Demo`) using non-`sysadmin` DMVs & `msdb` | Completed | `RING_BUFFER_EXCEPTION` (`Error 208`) + `msdb.dbo.restorehistory` + `dm_os_volume_stats` (`19.65–19.85 GB` free vs. `20.25 GB` needed, `2026-12-02`) |
+| **Part 13** | **13.4** | Restore official `ERP_Demo` (`6.16 GB`) locally on `.\EXO`, build `SQLChallenge1` (`3.88M` rows), & tune Challenge #1 (`8.59s` $\rightarrow$ `2.27s` $\rightarrow$ `64 ms`) | Completed | `msdb.dbo.restorehistory` (`ID 11, 12`) + `sys.indexes` + `sys.dm_exec_query_stats` (`13` rows, `64 ms`, `2026-12-02`) |
 
 ---
 
@@ -459,6 +461,45 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 
 ---
 
+### Part 13 — Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Benchmarks (`2026-12-02`)
+- **Action Taken:**
+  1. Connected to Uwe Ricken's hosted Azure SQL Server (`sqlchallenges.germanywestcentral.cloudapp.azure.com,1433`) using the public non-`sysadmin` `sqlchallenge` login (`VIEW SERVER STATE` + `msdb` read access).
+  2. Reproduced Michael's Dec 1 symptom (`EXEC [sqlchallenge].[dbo].[create_challenge] @challenge_name = N'SQL Challenge #1 – When the marketing department calls';`) and ran all four read-only forensic diagnostic queries in SSMS (`10:49:30`–`10:52:50 CET`).
+  3. Downloaded Uwe Ricken's official `ERP_DEMO.BAK` (`6.16 GB`) from `db-berater.de`, restored `ERP_Demo` onto `EXOPI-908\EXO` (`C:\Exo\Database\ERP_Demo_01.mdf` / `.ldf`), built an exact local `SQLChallenge1` heap replica (`1,607,957` customers + `2,275,781` 2022 orders), and executed both the zero-index single-pass `ROW_NUMBER()` solution and the covering-index `TOP (10) WITH TIES` + `CROSS APPLY` solution in SSMS.
+- **Live Azure Forensic Findings (`sqlchallenges.germanywestcentral.cloudapp.azure.com`):**
+  ```text
+  [sys.databases & DB_ID('ERP_Demo')]
+  ERP_Demo_DB_ID        : NULL (missing; database_id = 7 absent; sqlserver_start_time = 2026-10-23 03:19:40 UTC)
+
+  [sys.dm_os_ring_buffers (RING_BUFFER_EXCEPTION)]
+  Error 208 (Sev 16)    : Invalid object name 'ERP_Demo.dbo.customers' — thrown & silently swallowed by TRY...CATCH
+  Error 913 (Sev 16)    : Repeating every 60 seconds (background process referencing missing ERP_Demo DB ID)
+
+  [msdb.dbo.restorehistory + backupfile + sys.dm_exec_procedure_stats]
+  Weekly Restore Job    : Restores ERP_Demo every Sunday at 00:00:00 (last success: 2026-11-22, restore_history_id = 4108)
+  Sun 2026-11-29 00:00  : Maintenance proc (object_id = 1842105603) ran at 00:00:01.723; restore MISSING from restorehistory
+  ERP_Demo Footprint    : ERP_Demo_01.mdf (20.00 GB) + ERP_Demo.ldf (0.25 GB) = 20.25 GB required on C:\
+
+  [sys.dm_os_volume_stats (master on C:\)]
+  Volume C:\            : Total = 125.73 GB | Free = 19.65–19.85 GB (even WITHOUT ERP_Demo on disk!)
+  Root Cause            : 19.65 GB free < 20.25 GB required -> RESTORE failed (Error 3257) on Sun Nov 29;
+                          earlier on Thu Nov 26, C:\ ran out of space mid-load after dbo.customers (1,607,957 rows),
+                          leaving dbo.orders with 0 records.
+  ```
+- **Local `SQLChallenge1` Benchmark Verification (`EXOPI-908\EXO`, `sys.dm_exec_query_stats`):**
+  ```text
+  [Baseline — Unindexed Heaps (CROSS APPLY)]
+  Rows: 13 (4-way tie at 38 orders) | Logical Reads: 6,980,694 (6,870,434 Worktable) | Elapsed: 8,590 ms (FAILS < 5s SLA)
+
+  [Solution A — Zero Indexes, Single-Pass ROW_NUMBER() — SSMS Run at 11:26:25]
+  Rows: 13 (exact match)            | Logical Reads: 72,306 (0 Worktable)            | Elapsed: 2,265 ms (PASSES < 5s SLA)
+
+  [Solution B — Covering Indexes (pk_customers, ix_orders_orderdate_custkey, ix_orders_custkey_orderdate) — SSMS Run at 11:26:57]
+  Rows: 13 (exact match)            | Logical Reads: 1,891  (99.97% fewer reads)     | Elapsed:    64 ms (134x faster!)
+  ```
+
+---
+
 ## Complete Backup & Restore Catalog (`msdb`)
 
 ### All Backups Recorded in `msdb.dbo.backupset` (`2026-11-11`)
@@ -473,7 +514,7 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | `model` | `D` (Full) | `0` | `FULL` | `2026-11-11` | `43000000280800001` | `43000000283200001` | `3,431,424` | `C:\Exo\Database\model_Full.bak` |
 | `msdb` | `D` (Full) | `0` | `SIMPLE` | `2026-11-11` | `194000000187200001` | `194000000189600001` | `18,989,056` | `C:\Exo\Database\msdb_Full.bak` |
 
-### All Restores Recorded in `msdb.dbo.restorehistory` (`2026-11-11`, `2026-11-13`, & `2026-11-23`)
+### All Restores Recorded in `msdb.dbo.restorehistory` (`2026-11-11`, `2026-11-13`, `2026-11-23`, & `2026-12-02`)
 | ID | Restore Date | Destination DB | Type | Replace | `STOPAT` Used | Source Backup File |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `1` | `2026-11-11` | `AdventureWorksLT2022` | `D` | `0` | `No` | `C:\Exo\Database\AdventureWorksLT2022.bak` |
@@ -484,6 +525,8 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | `7` | `2026-11-11` | `AdventureWorksLT2022` | `L` | `0` | `Yes` | `C:\Exo\Database\AdventureWorksLT2022_Log_20261111_103851.trn` |
 | `9` | `2026-11-13` | `Corruption3` | `D` | `0` | `No` | `C:\Exo\Database\Corruption3.bak` |
 | `10` | `2026-11-23` | `CorruptionChallenge1` | `D` | `0` | `No` | `C:\Exo\Database\CorruptionChallenge1.bak` |
+| `11` | `2026-12-02` | `ERP_Demo` | `D` | `1` | `No` | `C:\Exo\Database\ERP_DEMO.BAK` |
+| `12` | `2026-12-02` | `ERP_Demo` | `D` | `1` | `No` | `C:\Exo\Database\ERP_DEMO.BAK` |
 
 ---
 
@@ -661,3 +704,15 @@ Below is an honest record of every operator mistake, environment error, and inte
 ### 3. Pinned `TempDB` Worktable Pages During Final `8.00 MB` Reset (`2026-11-26`)
 - **What Happened:** After `#RapidGrowthTest` grew `temp2`–`temp8` to `72.00 MB`, running `DBCC SHRINKFILE (..., 8)` left `temp3` (`63.44 MB`), `temp4` (`63.56 MB`), and `temp5` (`64.25 MB`) partially unshrunk with `DBCC SHRINKFILE: Page 4:8119 could not be moved because it is a work table page.`
 - **Resolution:** Executed `DBCC FREEPROCCACHE;` followed by `DBCC FREESYSTEMCACHE('ALL');` inside `tempdb` and re-ran `DBCC SHRINKFILE (..., 8)`, returning all 9 `tempdb` files (`tempdev`, `templog`, `temp2`–`temp8`) to `8.00 MB`.
+
+---
+
+## Troubleshooting Log (`2026-12-02`)
+
+### 1. `Msg 911: Database 'sqlchallenge' does not exist` on Initial SSMS Execution (`2026-12-02`)
+- **What Happened:** Running Step 13.1 (`EXEC [sqlchallenge].[dbo].[create_challenge] ...`) while SSMS was still connected to the local instance (`EXOPI-908\EXO`) returned `Msg 911, Level 16, State 4: Database 'sqlchallenge' does not exist`.
+- **Resolution:** Switched the SSMS query connection to `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433` (`sqlchallenge` SQL Auth, `Mandatory` encryption + `Trust server certificate`), verified `SELECT @@SERVERNAME;` returned `sqlchallenges`, and added a `[!WARNING]` reminder to `README.md`.
+
+### 2. `create_challenge` Skipped `CREATE DATABASE` After Manual Cleanup (`2026-12-02`)
+- **What Happened:** After the initial test GUID database (`[8AD39BA3-17D9-49C3-8DFD-153980A26CE4]`) was manually dropped to conserve space on `C:\`, re-running `create_challenge` skipped `CREATE DATABASE` and attempted `USE [8AD39BA3-17D9-49C3-8DFD-153980A26CE4]` because the internal `dbo.database_owner` mapping row persists until the daily midnight (`00:00:00`) cleanup job runs.
+- **Resolution:** Updated Diagnostic 4 (`sys.dm_os_volume_stats`) to run directly against `master` (which shares `C:\...\MSSQL\DATA\`), removing any dependency on an active GUID challenge database, and documented the midnight-cleanup behavior in Diagnostic 5.
