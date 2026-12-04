@@ -4208,5 +4208,301 @@ All three approaches produced the exact same **13 rows** (proving why `TOP (10) 
 | 10 (tie) | `447800` | `Customer#000447800` | `38` | `404,200.97` |
 | 10 (tie) | `45377` | `Customer#000045377` | `38` | `365,784.63` |
 
+---
 
+## Part 14: `SQL.Challenges.LinkedServer` — Linked Server Setup, PUSH vs. PULL Performance & Azure Limitations
+
+**Context (from Michael's email):**
+> *"Use system stored procedures `sp_addlinkedserver` and `sp_addlinkedsrvlogin` to define a linked server between the Azure SQL instance and your local SQL instance. Now you can insert data directly into a pre-defined Azure database table from your local `[ERP_demo]` database."*
+>
+> **PUSH method:** *"The problem is that the process (`INSERT INTO ...`) is super slow! But you do get to define and test a linked server setup."*
+>
+> **Quote:** *"For SQL Server Linked Servers, the PULL method is consistently faster and more efficient than the PUSH method. PULL Method: The local server executes a query on the remote server (e.g., `SELECT * FROM [Remote]...`) and pulls the result set in a single batch."*
+>
+> **Catch:** *"BUT we cannot create a linked server (to pull data) on the Azure SQL instance!"*
+
+---
+
+### Step 14.1 — Define & Test the Linked Server on Your Local SQL Instance (`.\EXO`)
+
+> [!IMPORTANT]
+> Run all Linked Server creation and test scripts on your **local** SQL Server 2025 instance (**`EXOPI-908\EXO`** / `.\EXO`) as `sysadmin`, **NOT** on the remote `sqlchallenges` server.
+
+#### 1. Check Available OLE DB Providers on SQL Server 2025
+On SQL Server 2025 (`EXOPI-908\EXO`), legacy `SQLNCLI` / `SQLNCLI11` providers are deprecated and not installed. Check which Microsoft OLE DB providers exist first:
+
+```sql
+EXEC master.dbo.sp_enum_oledb_providers;
+GO
+```
+
+On `EXOPI-908\EXO`, the available SQL Server drivers are **`MSOLEDBSQL`** and **`MSOLEDBSQL19`** (*Microsoft OLE DB Driver 19 for SQL Server*). Because **`MSOLEDBSQL19`** enforces encryption by default (`Encrypt=Yes`), explicitly supply `TrustServerCertificate=Yes;` in `@provstr` so the TLS handshake succeeds against `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433`.
+
+#### 2. Create the Linked Server (`sp_addlinkedserver`) & Login Mapping (`sp_addlinkedsrvlogin`)
+Notice the **`GO`** batch separators below—they are required so SQL Server registers `[SQLCHALLENGES_AZURE]` in `sys.servers` before compiling queries that reference it.
+
+```sql
+USE [master];
+GO
+
+-- Clean up if re-running this script
+IF EXISTS (SELECT 1 FROM sys.servers WHERE name = N'SQLCHALLENGES_AZURE')
+BEGIN
+    EXEC master.dbo.sp_dropserver
+        @server     = N'SQLCHALLENGES_AZURE',
+        @droplogins = N'droplogins';
+END
+GO
+
+-- 1. Define the Linked Server pointing to the Azure SQL VM
+EXEC master.dbo.sp_addlinkedserver
+    @server     = N'SQLCHALLENGES_AZURE',
+    @srvproduct = N'',
+    @provider   = N'MSOLEDBSQL19',
+    @datasrc    = N'sqlchallenges.germanywestcentral.cloudapp.azure.com,1433',
+    @provstr    = N'Encrypt=Yes;TrustServerCertificate=Yes;';
+GO
+
+-- 2. Map local logins to the remote SQL Authentication login
+EXEC master.dbo.sp_addlinkedsrvlogin
+    @rmtsrvname  = N'SQLCHALLENGES_AZURE',
+    @useself     = N'False',
+    @locallogin  = NULL, -- Applies to all local logins not explicitly mapped
+    @rmtuser     = N'sqlchallenge',
+    @rmtpassword = N'sqlchallenge#2025!';
+GO
+
+-- 3. Enable Data Access and RPC Out (allows distributed queries & remote EXEC)
+EXEC master.dbo.sp_serveroption @server = N'SQLCHALLENGES_AZURE', @optname = N'data access', @optvalue = N'true';
+EXEC master.dbo.sp_serveroption @server = N'SQLCHALLENGES_AZURE', @optname = N'rpc',         @optvalue = N'true';
+EXEC master.dbo.sp_serveroption @server = N'SQLCHALLENGES_AZURE', @optname = N'rpc out',     @optvalue = N'true';
+GO
+```
+
+#### 3. Test Connectivity & Inspect Remote Databases
+```sql
+-- 1. Built-in Linked Server connectivity test (returns silently on success)
+EXEC master.dbo.sp_testlinkedserver @servername = N'SQLCHALLENGES_AZURE';
+GO
+
+-- 2. Verify remote server identity and visible databases via OPENQUERY
+SELECT * FROM OPENQUERY([SQLCHALLENGES_AZURE], N'
+    SELECT @@SERVERNAME AS RemoteServer, SUSER_SNAME() AS RemoteLogin;
+');
+
+SELECT * FROM OPENQUERY([SQLCHALLENGES_AZURE], N'
+    SELECT database_id, name, state_desc
+    FROM sys.databases
+    ORDER BY database_id;
+');
+GO
+```
+
+**Verified Output (`EXOPI-908\EXO` → `sqlchallenges`):**
+- `RemoteServer`: `sqlchallenges`
+- `RemoteLogin`: `sqlchallenge`
+
+#### What It Achieves
+Registers `[SQLCHALLENGES_AZURE]` in `master.sys.servers` and stores the encrypted remote credential mapping in `sys.linked_logins`, allowing `EXOPI-908\EXO` to query and push data to `sqlchallenges` using four-part names (`[SQLCHALLENGES_AZURE].[Database].[Schema].[Table]`) or `OPENQUERY`.
+
+#### Key Learnings & Intentional Traps
+- **Trap 1 (`Msg 7202` — Missing `GO`):** Calling `sp_addlinkedserver` and referencing `[SQLCHALLENGES_AZURE]` in the *same* T-SQL batch fails at compile time with `Msg 7202: Could not find server 'SQLCHALLENGES_AZURE' in sys.servers.` Always place `GO` after `sp_addlinkedserver`.
+- **Trap 2 (`MSOLEDBSQL19` TLS Certificate Error):** Using `MSOLEDBSQL19` without `TrustServerCertificate=Yes;` fails when the remote server uses a self-signed or untrusted certificate. Passing `@srvproduct = N''` lets you specify `@provider = N'MSOLEDBSQL19'` and `@provstr` freely (whereas `@srvproduct = N'SQL Server'` forbids custom `@provstr` and requires `@server` to equal the exact network address).
+- **Security Note:** Mapping `@locallogin = NULL` with `@useself = N'False'` means *any* login on your local instance can use the `sqlchallenge` remote credentials. In production, map specific local logins instead of `NULL`.
+
+---
+
+### Step 14.2 — Test the **PUSH** Method from Local `[ERP_Demo]` to Azure
+
+> [!WARNING]
+> **Start with a small batch (e.g., `TOP (1000)` rows)!** Do **not** run an unfiltered `INSERT INTO ... SELECT * FROM [ERP_Demo].[dbo].[customers]` (`1,607,957` rows) or `[dbo].[orders]` (`27,725,897` rows) over a Linked Server **PUSH**—over a WAN link it can take hours and saturate Azure `C:\` disk space (which only had `~19.65 GB` free in Part 13).
+
+#### 1. Create (or Find) Your Azure Challenge Database & Target Table
+Right now, `sqlchallenges` only has `master`, `tempdb`, `model`, `msdb`, `sqlchallenge`, and `voucher` (you do **not** have access to `voucher`, and `<YourAzureChallengeDB>` is a placeholder you must replace with your actual Azure database name).
+
+First, run `create_challenge` on `sqlchallenges` so it provisions your personal GUID database (where `sqlchallenge` is `db_owner`), then check its exact GUID name:
+
+```sql
+-- 1A. Provision your personal GUID database on Azure (skip if you already created one today)
+-- (Or run EXEC [sqlchallenge].[dbo].[create_challenge] directly in an SSMS tab connected to sqlchallenges)
+EXEC [SQLCHALLENGES_AZURE].[sqlchallenge].[dbo].[create_challenge]
+    @challenge_name = N'SQL Challenge #1 – When the marketing department calls';
+GO
+
+-- 1B. Copy the GUID database name returned here (e.g. AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4)
+SELECT * FROM OPENQUERY([SQLCHALLENGES_AZURE], N'
+    SELECT name AS YourAzureChallengeDB, create_date
+    FROM sys.databases
+    WHERE database_id > 4
+      AND name NOT IN (''sqlchallenge'', ''voucher'')
+    ORDER BY create_date DESC;
+');
+GO
+```
+
+> [!NOTE]
+> Even if step **1A** prints `Msg 3930` from `trg_database_owner_ins` (due to `ERP_Demo` missing on `sqlchallenges` / RPC transaction state), the `CREATE DATABASE [<GUID>]` and `ALTER ROLE [db_owner] ADD MEMBER [sqlchallenge]` steps already succeeded—if step **1B** returns your GUID database, proceed straight to **1C** and **2**.
+
+Next, create `dbo.customers_push_test` inside that GUID database (this snippet **automatically** targets your newly created GUID database—no manual copy-paste needed for table creation!):
+
+```sql
+-- 1C. Create dbo.customers_push_test inside your Azure GUID database
+EXEC (N'
+DECLARE @DbName SYSNAME;
+SELECT TOP (1) @DbName = name
+FROM sys.databases
+WHERE database_id > 4
+  AND name NOT IN (N''sqlchallenge'', N''voucher'')
+  AND HAS_DBACCESS(name) = 1
+ORDER BY create_date DESC;
+
+IF @DbName IS NULL
+    THROW 50001, N''No Azure challenge GUID database found. Run create_challenge first.'', 1;
+
+DECLARE @Sql NVARCHAR(MAX) = N''
+USE '' + QUOTENAME(@DbName) + N'';
+IF OBJECT_ID(N''''dbo.customers_push_test'''', N''''U'''') IS NULL
+CREATE TABLE dbo.customers_push_test (
+    c_custkey    BIGINT       NOT NULL,
+    c_mktsegment CHAR(10)     NULL,
+    c_nationkey  INT          NOT NULL,
+    c_name       VARCHAR(25)  NULL,
+    c_address    VARCHAR(40)  NULL,
+    c_phone      CHAR(15)     NULL,
+    c_acctbal    MONEY        NULL,
+    c_comment    VARCHAR(118) NULL
+);'';
+EXEC (@Sql);
+SELECT @DbName AS TargetAzureDatabase;
+') AT [SQLCHALLENGES_AZURE];
+GO
+```
+
+#### 2. Execute the **PUSH** `INSERT` from Local `[ERP_Demo]` & Measure Timing
+Replace `<YourAzureChallengeDB>` below with the exact GUID printed in step **1B / 1C** (for example, `[8AD39BA3-17D9-49C3-8DFD-153980A26CE4]`):
+```sql
+USE [ERP_Demo];
+GO
+
+SET STATISTICS TIME, IO ON;
+GO
+
+-- PUSH Method: Local instance pushes rows across the Linked Server to Azure
+INSERT INTO [SQLCHALLENGES_AZURE].[<YourAzureChallengeDB>].[dbo].[customers_push_test]
+(
+    c_custkey, c_mktsegment, c_nationkey, c_name,
+    c_address, c_phone, c_acctbal, c_comment
+)
+SELECT TOP (1000)
+    c_custkey, c_mktsegment, c_nationkey, c_name,
+    c_address, c_phone, c_acctbal, c_comment
+FROM [ERP_Demo].[dbo].[customers];
+GO
+
+SET STATISTICS TIME, IO OFF;
+GO
+
+-- Verify the pushed rows arrived on Azure
+SELECT COUNT(*) AS RemoteRowCount
+FROM [SQLCHALLENGES_AZURE].[<YourAzureChallengeDB>].[dbo].[customers_push_test];
+GO
+```
+
+---
+
+### Step 14.3 — Why **PUSH** Is Super Slow vs. **PULL** (and Why Azure Can't PULL)
+
+#### 1. Technical Comparison: **PUSH** vs. **PULL** over Linked Servers
+
+| Aspect | **PUSH Method** (`INSERT INTO [Remote]... SELECT FROM [Local]`) | **PULL Method** (`INSERT INTO [Local]... SELECT FROM [Remote]`) |
+| :--- | :--- | :--- |
+| **Direction** | Local server pushes rows outward to remote server | Local server pulls rows inward from remote server |
+| **Execution Pattern** | **Row-by-row (RBAR) / small cursor-style RPC `INSERT`s** over OLE DB (`IRowsetChange` / parameterized `INSERT`s) | **Single set-based `SELECT` batch** streamed over TDS (`OPENQUERY` or 4-part `SELECT`) into a local bulk/set `INSERT` |
+| **Network Round-Trips** | Extremely high — frequent round-trips + acknowledgments across WAN latency (`local` $\leftrightarrow$ `germanywestcentral`) | Minimal — remote server streams rows continuously in large TDS packets |
+| **Transaction & Logging Overhead** | Remote server executes individual row/small-batch inserts with high log-flush overhead | Receiving server writes locally in a single transaction (can use `TABLOCK` / minimal logging if eligible) |
+| **Throughput** | **Super slow** (hundreds of rows/sec over WAN) | **Orders of magnitude faster** (tens/hundreds of thousands of rows/sec) |
+
+If the flow were reversed (pulling from Azure into local `.\EXO`), the **PULL** pattern looks like this (replace `<YourAzureChallengeDB>` with your GUID database name, e.g. `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4`):
+```sql
+-- Example of the fast PULL method (local pulls from remote in a single batch)
+USE [ERP_Demo];
+GO
+
+SELECT TOP (1000) *
+INTO dbo.LocalCopy
+FROM OPENQUERY([SQLCHALLENGES_AZURE], N'SELECT * FROM [<YourAzureChallengeDB>].[dbo].[customers_push_test];');
+GO
+```
+
+#### 2. Why We **Cannot** Create a Linked Server on the Azure SQL Instance to PULL
+There are **two** distinct reasons—one specific to the hosted `sqlchallenges` lab server, and one architectural to Azure & networking:
+
+1. **Permission Barrier on `sqlchallenges` (Hosted Azure SQL VM):**
+   - Checking `sys.fn_my_permissions(NULL, 'SERVER')` on `sqlchallenges` confirms the `sqlchallenge` login only holds 15 read/trace permissions (`CONNECT SQL`, `VIEW SERVER STATE`, `VIEW ANY DATABASE`, `CREATE ANY EVENT SESSION`, etc.).
+   - Running `sp_addlinkedserver` requires **`sysadmin`**, **`setupadmin`**, or **`ALTER ANY LINKED SERVER`**, none of which are granted to `sqlchallenge`, so creating a linked server on `sqlchallenges` is denied by server permissions.
+2. **Azure SQL Architecture & Inbound Network Barrier (Even Outside This Lab):**
+   - **Azure SQL Database (PaaS Single DB)** does **not** support Linked Servers at all (`sp_addlinkedserver` is unavailable; cross-DB queries require **Elastic Query** / `EXTERNAL DATA SOURCE`, and only **Azure SQL Managed Instance** supports Linked Servers).
+   - **NAT / Firewall:** Even if you had `sysadmin` on an Azure SQL VM, an Azure cloud server cannot open an inbound TCP connection to port `1433` on your personal laptop (`EXOPI-908\EXO`) behind home/corporate NAT and Windows Firewall without a VPN/tunnel or exposing your local SQL Server to the public internet.
+
+---
+
+### Step 14.4 — Real-World Solution: Fast Bulk Upload *to* Azure (`bcp` / `SqlBulkCopy`)
+
+When you need to move large tables (`1.6M`–`27.7M` rows from `[ERP_Demo]`) **from on-prem/local into Azure** and cannot PULL from Azure, **never use a Linked Server PUSH**. Instead, use the **TDS Bulk Copy protocol** (`bcp.exe` or PowerShell `SqlBulkCopy`), which streams batches from the client into Azure in a single bulk stream:
+
+```powershell
+# PowerShell SqlBulkCopy example using built-in System.Data.SqlClient
+# (Replace <YourAzureChallengeDB> with your GUID database name, e.g. AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4)
+$srcConn = New-Object System.Data.SqlClient.SqlConnection "Server=.\EXO;Database=ERP_Demo;Integrated Security=True;TrustServerCertificate=True;"
+$dstConnStr = "Server=sqlchallenges.germanywestcentral.cloudapp.azure.com,1433;Database=<YourAzureChallengeDB>;User Id=sqlchallenge;Password=sqlchallenge#2025!;Encrypt=True;TrustServerCertificate=True;"
+
+$srcConn.Open()
+$cmd = $srcConn.CreateCommand()
+$cmd.CommandText = "SELECT TOP (50000) * FROM dbo.customers;"
+$reader = $cmd.ExecuteReader()
+
+$bulk = New-Object System.Data.SqlClient.SqlBulkCopy($dstConnStr, [System.Data.SqlClient.SqlBulkCopyOptions]::TableLock)
+$bulk.DestinationTableName = "dbo.customers_push_test"
+$bulk.BatchSize = 10000
+$bulk.BulkCopyTimeout = 300
+$bulk.WriteToServer($reader)
+
+$bulk.Close()
+$reader.Close()
+$srcConn.Close()
+```
+
+Or using **`bcp.exe`** directly from PowerShell (`-u` trusts the server TLS certificate in ODBC 18+):
+```powershell
+bcp "SELECT TOP (50000) * FROM ERP_Demo.dbo.customers" queryout "$env:TEMP\customers_50k.dat" -S ".\EXO" -T -u -n
+bcp "dbo.customers_push_test" in "$env:TEMP\customers_50k.dat" -S "sqlchallenges.germanywestcentral.cloudapp.azure.com,1433" -d "<YourAzureChallengeDB>" -U "sqlchallenge" -P "sqlchallenge#2025!" -u -n -b 10000
+Remove-Item "$env:TEMP\customers_50k.dat" -Force
+```
+
+---
+
+### Step 14.5 — Cleanup (Drop the Test Table & Linked Server When Finished)
+
+Once you finish testing, remove the test table on Azure (if created) and drop the Linked Server + login mapping from `.\EXO`:
+
+```sql
+-- 1. Optional: Drop your test table on Azure
+EXEC (N'
+USE [<YourAzureChallengeDB>];
+DROP TABLE IF EXISTS dbo.customers_push_test;
+') AT [SQLCHALLENGES_AZURE];
+GO
+
+-- 2. Drop the Linked Server and its stored login mappings from .\EXO
+USE [master];
+GO
+
+IF EXISTS (SELECT 1 FROM sys.servers WHERE name = N'SQLCHALLENGES_AZURE')
+BEGIN
+    EXEC master.dbo.sp_dropserver
+        @server     = N'SQLCHALLENGES_AZURE',
+        @droplogins = N'droplogins';
+END
+GO
+```
 

@@ -1,7 +1,7 @@
 # Database Opgave — Execution & SSMS Verification Report
 
 - **Student / Operator:** Gustav Fausing (`EXOPI-908\Gustav Fausing`)
-- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), & December 2, 2026 (Part 13)
+- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), December 2, 2026 (Part 13), & December 4, 2026 (Part 14)
 - **SQL Server Instance:** `EXOPI-908\EXO` (Named Instance `MSSQL$EXO`)
 - **SQL Server Version:** Microsoft SQL Server 2025 Enterprise Developer Edition (64-bit) — `17.0.5045.3` (`RTM-CU10-GDR` / `KB5129299`)
 - **Client Tool:** Microsoft SQL Server Management Studio (SSMS)
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, and **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
+All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning**, and **`SQL.Challenges.LinkedServer` (`[SQLCHALLENGES_AZURE]` Linked Server PUSH, Azure PULL Permission Analysis & `SqlBulkCopy`)** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
 
 | Section | Step | Task Description | Status | Verification Source |
 | :--- | :--- | :--- | :--- | :--- |
@@ -45,6 +45,9 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | **Part 12** | **12.1–12.3** | Verify `AdventureWorks2022` (`ONLINE`), run 2-row Data vs. Log space query, & compare with `AdventureWorks2022.sys.sp_spaceused` | Completed | `sys.database_files` + `FILEPROPERTY` + `sys.sp_spaceused` (`272.00 MB`, `2026-11-26`) |
 | **Part 13** | **13.1–13.3** | Troubleshoot live `sqlchallenges.de` Azure instance (`dbo.orders` 0 rows / missing `ERP_Demo`) using non-`sysadmin` DMVs & `msdb` | Completed | `RING_BUFFER_EXCEPTION` (`Error 208`) + `msdb.dbo.restorehistory` + `dm_os_volume_stats` (`19.65–19.85 GB` free vs. `20.25 GB` needed, `2026-12-02`) |
 | **Part 13** | **13.4** | Restore official `ERP_Demo` (`6.16 GB`) locally on `.\EXO`, build `SQLChallenge1` (`3.88M` rows), & tune Challenge #1 (`8.59s` $\rightarrow$ `2.27s` $\rightarrow$ `64 ms`) | Completed | `msdb.dbo.restorehistory` (`ID 11, 12`) + `sys.indexes` + `sys.dm_exec_query_stats` (`13` rows, `64 ms`, `2026-12-02`) |
+| **Part 14** | **14.1–14.2** | Define & test `[SQLCHALLENGES_AZURE]` Linked Server (`MSOLEDBSQL19`), provision Azure GUID DB `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4`, & PUSH `1,000` rows from `ERP_Demo.dbo.customers` | Completed | `sys.servers` + `sys.linked_logins` + `sp_testlinkedserver` + `dbo.customers_push_test` (`1,000` rows, `2026-12-04`) |
+| **Part 14** | **14.3–14.4** | Verify why Azure `sqlchallenge` login cannot create a Linked Server to PULL & benchmark PowerShell `System.Data.SqlClient.SqlBulkCopy` (`50,000` rows) | Completed | `sys.fn_my_permissions` (`15` server perms) + `SqlBulkCopy` (`0.89s`, `51,000` total rows, `2026-12-04`) |
+| **Part 14** | **14.5** | Clean up test table `dbo.customers_push_test` on Azure & drop `[SQLCHALLENGES_AZURE]` Linked Server on `.\EXO` | Completed | `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4.sys.tables` (`0` tables) + `.\EXO` `sys.servers` (`server_id = 0` only, `2026-12-04`) |
 
 ---
 
@@ -500,6 +503,31 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 
 ---
 
+### Part 14 (`SQL.Challenges.LinkedServer`) — Linked Server PUSH, Azure PULL Limits & `SqlBulkCopy` (`2026-12-04`)
+- **Action Taken:**
+  1. Verified SQL Server 2025 OLE DB providers on `EXOPI-908\EXO` via `sp_enum_oledb_providers` (`MSOLEDBSQL` and `MSOLEDBSQL19` installed; legacy `SQLNCLI` absent).
+  2. Configured Linked Server `[SQLCHALLENGES_AZURE]` pointing to `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433` using `MSOLEDBSQL19` (`@provstr = N'Encrypt=Yes;TrustServerCertificate=Yes;'`), mapped `sqlchallenge` credentials via `sp_addlinkedsrvlogin`, enabled `data access`, `rpc`, and `rpc out`, and verified via `sp_testlinkedserver` and `OPENQUERY`.
+  3. Provisioned Azure challenge database `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` (`IS_ROLEMEMBER('db_owner') = 1`), created `dbo.customers_push_test` matching `ERP_Demo.dbo.customers` (8 columns), and executed the Linked Server **PUSH** `INSERT` (`TOP (1000)` rows).
+  4. Verified `sqlchallenge` server-level permissions on `sqlchallenges` (`15` permissions; lacks `ALTER ANY LINKED SERVER`, `setupadmin`, and `sysadmin` needed to create a PULL Linked Server on Azure) and ran PowerShell `System.Data.SqlClient.SqlBulkCopy` (`BatchSize = 10000`, `TableLock`) to upload `50,000` rows in **`0.89` seconds** (`51,000` total rows).
+  5. Dropped `[SQLCHALLENGES_AZURE]` from `.\EXO` and dropped `dbo.customers_push_test` from `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4`.
+- **Verification Evidence:**
+  ```text
+  [Local .\EXO — sys.servers & sys.linked_logins (Before Cleanup)]
+  server_id = 1 | Name: SQLCHALLENGES_AZURE | Provider: MSOLEDBSQL19 | data_access = 1 | rpc_out = 1
+  uses_self_credential = 0 | remote_name: sqlchallenge
+  OPENQUERY RemoteServer: sqlchallenges | RemoteLogin: sqlchallenge
+
+  [Azure sqlchallenges — AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4]
+  After Linked Server PUSH (TOP 1000) : dbo.customers_push_test = 1,000 rows
+  After PowerShell SqlBulkCopy (50k)  : 0.89 seconds -> TotalRows = 51,000 rows
+
+  [Final Cleanup State]
+  .\EXO sys.servers                   : Only server_id = 0 (EXOPI-908\EXO) remains
+  Azure AD1C6783-... sys.tables       : 0 user tables remaining
+  ```
+
+---
+
 ## Complete Backup & Restore Catalog (`msdb`)
 
 ### All Backups Recorded in `msdb.dbo.backupset` (`2026-11-11`)
@@ -716,3 +744,24 @@ Below is an honest record of every operator mistake, environment error, and inte
 ### 2. `create_challenge` Skipped `CREATE DATABASE` After Manual Cleanup (`2026-12-02`)
 - **What Happened:** After the initial test GUID database (`[8AD39BA3-17D9-49C3-8DFD-153980A26CE4]`) was manually dropped to conserve space on `C:\`, re-running `create_challenge` skipped `CREATE DATABASE` and attempted `USE [8AD39BA3-17D9-49C3-8DFD-153980A26CE4]` because the internal `dbo.database_owner` mapping row persists until the daily midnight (`00:00:00`) cleanup job runs.
 - **Resolution:** Updated Diagnostic 4 (`sys.dm_os_volume_stats`) to run directly against `master` (which shares `C:\...\MSSQL\DATA\`), removing any dependency on an active GUID challenge database, and documented the midnight-cleanup behavior in Diagnostic 5.
+
+---
+
+## Troubleshooting Log (`2026-12-04`)
+
+### 1. `Msg 7202` on Linked Server Creation Without `GO` Separator (`2026-12-04`)
+- **What Happened:** Executing `sp_addlinkedserver` and `OPENQUERY([SQLCHALLENGES_AZURE], ...)` in the same T-SQL batch failed at compile time with `Msg 7202, Level 11, State 2: Could not find server 'SQLCHALLENGES_AZURE' in sys.servers.`
+- **Resolution:** Separated `sp_addlinkedserver`, `sp_addlinkedsrvlogin`, `sp_serveroption`, and `OPENQUERY` with `GO` batch terminators in `README.md` Step 14.1.
+
+### 2. Literal `<YourAzureChallengeDB>` Placeholder & `Msg 3930` on `create_challenge` (`2026-12-04`)
+- **What Happened:**
+  1. Running Step 14.2 before replacing `<YourAzureChallengeDB>` failed with `Database '<YourAzureChallengeDB>' does not exist` and later `Msg 7314` (`MSOLEDBSQL19` does not contain `"<YourAzureChallengeDB>"."dbo"."customers_push_test"`).
+  2. Calling `create_challenge` over `[SQLCHALLENGES_AZURE]` emitted `Msg 3930, Level 16, State 1, Procedure trg_database_owner_ins, Line 36` (*The current transaction cannot be committed...*).
+- **Resolution:** Verified `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` was still created (`ONLINE`, `IsDbOwner = 1`) before `Msg 3930`, created `dbo.customers_push_test`, and substituted `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` in the `PUSH` `INSERT` (`1,000` rows verified).
+
+### 3. PowerShell `Microsoft.Data.SqlClient` Assembly Missing & SSMS Context Mix-Ups (`2026-12-04`)
+- **What Happened:**
+  1. `New-Object Microsoft.Data.SqlClient.SqlConnection` failed in PowerShell (`Cannot find type [Microsoft.Data.SqlClient.SqlConnection]: verify that the assembly containing this type is loaded`).
+  2. Pasting the PowerShell `SqlBulkCopy` snippet into an SSMS T-SQL query window produced `Msg 102` (`Incorrect syntax near '$srcConn'`) and `Msg 103` (`Maximum length is 128`), alongside terminal line-wrapping splitting the database GUID and `Integrated Security=True`.
+  3. Running `DROP TABLE IF EXISTS dbo.customers_push_test` while connected to the `sqlchallenge` database (instead of `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` on `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433`) left `dbo.customers_push_test` intact.
+- **Resolution:** Updated `README.md` Step 14.4 to use built-in `System.Data.SqlClient` (plus `bcp.exe` with `-u` and `-d`), executed the `50,000`-row `SqlBulkCopy` directly via PowerShell (`0.89s`), and connected SSMS directly to `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433` → `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` to drop `dbo.customers_push_test`.
