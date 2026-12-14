@@ -1,7 +1,7 @@
 # Database Opgave — Execution & SSMS Verification Report
 
 - **Student / Operator:** Gustav Fausing (`EXOPI-908\Gustav Fausing`)
-- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), December 2, 2026 (Part 13), & December 4, 2026 (Part 14)
+- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), December 2, 2026 (Part 13), December 4, 2026 (Part 14), & December 14, 2026 (Parts 15 & 16)
 - **SQL Server Instance:** `EXOPI-908\EXO` (Named Instance `MSSQL$EXO`)
 - **SQL Server Version:** Microsoft SQL Server 2025 Enterprise Developer Edition (64-bit) — `17.0.5045.3` (`RTM-CU10-GDR` / `KB5129299`)
 - **Client Tool:** Microsoft SQL Server Management Studio (SSMS)
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning**, and **`SQL.Challenges.LinkedServer` (`[SQLCHALLENGES_AZURE]` Linked Server PUSH, Azure PULL Permission Analysis & `SqlBulkCopy`)** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
+All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning**, **`SQL.Challenges.LinkedServer` (`[SQLCHALLENGES_AZURE]` Linked Server PUSH, Azure PULL Permission Analysis & `SqlBulkCopy`)**, **`Database.Recap.Questions v1.0` Gap-Fill Theory & Labs (Schema-Only Clone, Instance Space Report, & SQL 2025 Ledger)**, and **Microsoft `sqlworkshops` (`aka.ms/sqlworkshops` — Query Store IQP & Modern T-SQL)** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
 
 | Section | Step | Task Description | Status | Verification Source |
 | :--- | :--- | :--- | :--- | :--- |
@@ -48,6 +48,12 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | **Part 14** | **14.1–14.2** | Define & test `[SQLCHALLENGES_AZURE]` Linked Server (`MSOLEDBSQL19`), provision Azure GUID DB `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4`, & PUSH `1,000` rows from `ERP_Demo.dbo.customers` | Completed | `sys.servers` + `sys.linked_logins` + `sp_testlinkedserver` + `dbo.customers_push_test` (`1,000` rows, `2026-12-04`) |
 | **Part 14** | **14.3–14.4** | Verify why Azure `sqlchallenge` login cannot create a Linked Server to PULL & benchmark PowerShell `System.Data.SqlClient.SqlBulkCopy` (`50,000` rows) | Completed | `sys.fn_my_permissions` (`15` server perms) + `SqlBulkCopy` (`0.89s`, `51,000` total rows, `2026-12-04`) |
 | **Part 14** | **14.5** | Clean up test table `dbo.customers_push_test` on Azure & drop `[SQLCHALLENGES_AZURE]` Linked Server on `.\EXO` | Completed | `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4.sys.tables` (`0` tables) + `.\EXO` `sys.servers` (`server_id = 0` only, `2026-12-04`) |
+| **Part 15** | **15.1–15.3** | `Database.Recap.Questions v1.0` gap-fill theory (Server/Services/`sa`, Backup Strategy/`master` loss/One-Time Restore/`VERIFYONLY`/`CHECKDB` Hardware Signals, `nvarchar(max)`/`.ldf`/`SELECT @@VERSION`) | Completed | Documented in [README.md](./README.md) (deduplicated vs. Parts 3, 8, 9, 10, 12) |
+| **Part 15** | **15.4** | Fast schema-only clone (`DBCC CLONEDATABASE` $\rightarrow$ `AdventureWorksLT2022SchemaOnly`) & symmetric `EXCEPT` schema verification | Completed | `ERRORLOG` + `sys.databases` (`id = 13`, `ONLINE`) + `0` rows / `0` object, column, & index diffs (`2026-12-14`) |
+| **Part 15** | **15.5** | Space usage across all online user DBs + `tempdb` (`2` rows per DB: Data vs. Log) & shrink pros/cons | Completed | `sys.database_files` + `FILEPROPERTY(..., 'SpaceUsed')` (`18` rows across `9` DBs, `2026-12-14`) |
+| **Part 15** | **15.6** | SQL Server 2025 Updatable Ledger (`LedgerDemoDB` / `dbo.AccountBalance`), cryptographic digest (`sp_verify_database_ledger`), & cleanup | Completed | `dbo.AccountBalance_Ledger` (`5` ops) + digest (`226` chars, verified block `0`) + `ERRORLOG` cleanup (`2026-12-14`) |
+| **Part 16** | **16.1–16.2** | `aka.ms/sqlworkshops` local assessment & `sql2022workshop` Module 03 (`IQP_Workshop_Lab`: Query Store + Memory Grant Feedback on compat `170`) | Completed | `ERRORLOG` (`COMPATIBILITY_LEVEL = 170`, `query_store = read_write`, `SINGLE_USER` drop, `2026-12-14`) |
+| **Part 16** | **16.3** | `sql2022workshop` Module 06 Modern T-SQL on `AdventureWorksLT2022` (`DATE_BUCKET`, `DATETRUNC`, `GREATEST`/`LEAST`, `IS DISTINCT FROM`, `STRING_SPLIT` ordinal, `GENERATE_SERIES`, named `WINDOW`) | Completed | `sys.dm_exec_query_stats` (`5` statements executed, `1, 5, 5, 5, 5` rows, `2026-12-14`) |
 
 ---
 
@@ -528,6 +534,66 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 
 ---
 
+### Part 15 (`Database.Recap.Questions v1.0`) — Gap-Fill Theory & Hands-On Labs (`2026-12-14`)
+- **Action Taken:**
+  1. Audited `Database.Recap.Questions v1.0.txt` against Parts 1–14 of `README.md`, cross-referencing already completed topics (Parts 3, 8, 9, 10, 12) and answering only the uncovered server, authentication/security, backup/restore, `CHECKDB`/indexing, transaction log, and `SELECT @@VERSION` theory questions in Steps 15.1–15.3.
+  2. **Step 15.4:** Executed `DBCC CLONEDATABASE (N'AdventureWorksLT2022', N'AdventureWorksLT2022SchemaOnly') WITH NO_STATISTICS, NO_QUERYSTORE`, set `AdventureWorksLT2022SchemaOnly` to `READ_WRITE`, verified `0` data rows in `SalesLT.Customer`, and ran symmetric `EXCEPT` comparisons across `sys.objects`, `sys.columns`, and `sys.indexes`.
+  3. **Step 15.5:** Executed the cross-database cursor querying `sys.database_files` + `FILEPROPERTY(..., 'SpaceUsed')` across every online user database plus `tempdb` (`2` rows per DB: `Data Files` and `Transaction Log`).
+  4. **Step 15.6:** Created `LedgerDemoDB` (`ALLOW_SNAPSHOT_ISOLATION ON`), created `dbo.AccountBalance` with `SYSTEM_VERSIONING = ON` and `LEDGER = ON`, executed `INSERT`/`UPDATE`/`DELETE`, audited `dbo.AccountBalance_Ledger` + `sys.database_ledger_transactions`, generated & verified the cryptographic SHA-256 ledger digest via `sys.sp_generate_database_ledger_digest` + `sys.sp_verify_database_ledger`, and ran cleanup (`DROP DATABASE [LedgerDemoDB]`).
+- **Verification Evidence (`EXOPI-908\EXO`):**
+  ```text
+  [Step 15.4 — AdventureWorksLT2022SchemaOnly (sys.databases, ERRORLOG & Schema Diff)]
+  database_id = 13 | state = ONLINE | is_read_only = 0 | created = 2026-12-14 10:44:23.060
+  ERRORLOG : Database cloning for 'AdventureWorksLT2022' has finished.
+             Setting database option READ_WRITE to ON for database 'AdventureWorksLT2022SchemaOnly'.
+  Counts   : CustomerRowsInSchemaOnly = 0 | ObjectsDiff = 0 | ColumnsDiff = 0 | IndexesDiff = 0
+
+  [Step 15.5 — Cross-Database Space Usage (sys.database_files + FILEPROPERTY 'SpaceUsed')]
+  18 rows across 9 ONLINE databases (2 rows each: Data Files & Transaction Log):
+    - AdventureWorks2022          : Data 200.00 MB (99.09% used)   | Log  72.00 MB (22.50% used)
+    - AdventureWorksLT2022        : Data  21.94 MB (33.05% used)   | Log   2.00 MB (58.98% used)
+    - AdventureWorksLT2022SchemaOnly: Data 8.00 MB (68.75% used)   | Log   8.00 MB (27.25% used)
+    - Corruption3                 : Data 200.00 MB (96.84% used)   | Log  40.00 MB (5.47% used)
+    - Corruption4                 : Data   8.00 MB (49.22% used)   | Log   1.00 MB (57.03% used)
+    - CorruptionChallenge1        : Data   4.19 MB (79.10% used)   | Log   5.13 MB (95.27% used)
+    - ERP_Demo                    : Data 11264.00 MB (95.56% used) | Log 256.00 MB (12.08% used)
+    - SQLChallenge1               : Data 840.00 MB (85.27% used)   | Log 520.00 MB (1.19% used)
+    - tempdb                      : Data  64.00 MB (9.57% used, 8 files) | Log 8.00 MB (20.80% used)
+
+  [Step 15.6 — LedgerDemoDB (Verified Live Prior to Final Cleanup + ERRORLOG)]
+  Tables         : AccountBalance (UPDATABLE_LEDGER_TABLE), AccountBalanceHistory (HISTORY_TABLE)
+  Ledger View    : 5 rows (2 INSERT + 1 INSERT/1 DELETE + 1 DELETE) by principal EXOPI-908\Gustav Fausing
+  Digest Verify  : DigestLen = 226 chars | Ledger verification successfully verified up to block 0.
+  Cleanup        : ERRORLOG logs creation + ALLOW_SNAPSHOT_ISOLATION + SINGLE_USER drop at 10:47:14, 10:54:35, & 10:56:32; LedgerDemoDB absent from sys.databases
+  ```
+
+---
+
+### Part 16 (Microsoft `sqlworkshops` / `aka.ms/sqlworkshops`) — Local SQL Server 2025 Labs (`2026-12-14`)
+- **Action Taken:**
+  1. Evaluated `aka.ms/sqlworkshops` (`microsoft/sqlworkshops` $\rightarrow$ `sqlworkshops-sql2022workshop` and `sqlworkshops-azuresqllabs`), skipping retired Big Data Clusters / OpenShift archives (`bdc`, `bdconopenshift`, `k8stobdc`, `sqlg2c`) and paid Azure cloud infra modules (`azuresqlworkshop` 404 / Azure SQL MI / Synapse), and selecting **Module 04 (Ledger $\rightarrow$ Step 15.6)**, **Module 03 (Query Store & IQP $\rightarrow$ Step 16.2)**, and **Module 06 (Modern T-SQL $\rightarrow$ Step 16.3)** for `EXOPI-908\EXO`.
+  2. **Step 16.2:** Created `IQP_Workshop_Lab` on `COMPATIBILITY_LEVEL = 170` with `QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL)`, loaded the skewed `dbo.OrdersSkewed` dataset (`5` rows vs. `50,000` rows), ran `dbo.usp_GetOrdersByRegion` across skewed parameters, flushed & inspected Query Store / `sys.query_store_plan_feedback`, and ran step 5 cleanup.
+  3. **Step 16.3:** Executed all Modern T-SQL enhancement queries against `AdventureWorksLT2022` (`COMPATIBILITY_LEVEL = 160`).
+- **Verification Evidence (`EXOPI-908\EXO`):**
+  ```text
+  [Step 16.2 — IQP_Workshop_Lab (ERRORLOG & sys.databases)]
+  ERRORLOG : Ran cleanly twice (10:57:37.450–10:57:38.050 and 10:57:47.980–10:57:48.570):
+             Starting up database 'IQP_Workshop_Lab'
+             Setting database option COMPATIBILITY_LEVEL to 170
+             Setting database option query_store to read_write & query_capture_mode to all
+             Setting database option SINGLE_USER to ON (followed by DROP DATABASE)
+  Cleanup  : IQP_Workshop_Lab absent from sys.databases
+
+  [Step 16.3 — Modern T-SQL on AdventureWorksLT2022 (sys.dm_exec_query_stats at 2026-12-14 10:57:59)]
+  Statement 1 (DATE_BUCKET + DATETRUNC)            : execution_count = 1 | total_rows = 1
+  Statement 2 (GREATEST / LEAST + IS DISTINCT FROM): execution_count = 1 | total_rows = 5
+  Statement 3 (STRING_SPLIT with ordinal = 1)      : execution_count = 1 | total_rows = 5
+  Statement 4 (GENERATE_SERIES(10, 50, 10))        : execution_count = 1 | total_rows = 5
+  Statement 5 (Named WINDOW w clause)              : execution_count = 1 | total_rows = 5
+  ```
+
+---
+
 ## Complete Backup & Restore Catalog (`msdb`)
 
 ### All Backups Recorded in `msdb.dbo.backupset` (`2026-11-11`)
@@ -765,3 +831,15 @@ Below is an honest record of every operator mistake, environment error, and inte
   2. Pasting the PowerShell `SqlBulkCopy` snippet into an SSMS T-SQL query window produced `Msg 102` (`Incorrect syntax near '$srcConn'`) and `Msg 103` (`Maximum length is 128`), alongside terminal line-wrapping splitting the database GUID and `Integrated Security=True`.
   3. Running `DROP TABLE IF EXISTS dbo.customers_push_test` while connected to the `sqlchallenge` database (instead of `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` on `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433`) left `dbo.customers_push_test` intact.
 - **Resolution:** Updated `README.md` Step 14.4 to use built-in `System.Data.SqlClient` (plus `bcp.exe` with `-u` and `-d`), executed the `50,000`-row `SqlBulkCopy` directly via PowerShell (`0.89s`), and connected SSMS directly to `sqlchallenges.germanywestcentral.cloudapp.azure.com,1433` → `AD1C6783-CE6D-4F06-BCA3-C94F2FD3F1C4` to drop `dbo.customers_push_test`.
+
+---
+
+## Troubleshooting Log (`2026-12-14`)
+
+### 1. SSMS Stale IntelliSense "87 Errors" After Creating `AdventureWorksLT2022SchemaOnly` (`2026-12-14`)
+- **What Happened:** Immediately after Step 15.4 created `AdventureWorksLT2022SchemaOnly` via `DBCC CLONEDATABASE`, pasting the schema verification query into SSMS populated the **Error List** tab with 87 warnings (`Invalid object name 'AdventureWorksLT2022SchemaOnly.SalesLT.Customer'`, `The multi-part identifier "s.schema_id" could not be bound`, etc.), even though SQL Server returned `CustomerRowsInSchemaOnly = 0` and `ObjectsDiff = 0`.
+- **Resolution:** Verified directly on `EXOPI-908\EXO` that `AdventureWorksLT2022SchemaOnly` (`database_id = 13`) was `ONLINE`, `READ_WRITE`, empty of user data, and matched `AdventureWorksLT2022` with zero object/column/index differences; cleared SSMS design-time noise with `Ctrl + Shift + R` (IntelliSense local cache refresh).
+
+### 2. SSMS Post-Cleanup Design-Time Warnings for Dropped `LedgerDemoDB` (`2026-12-14`)
+- **What Happened:** Running all 5 steps of Step 15.6 in sequence (creating `LedgerDemoDB`, running Ledger transactions/digest verification, and dropping `LedgerDemoDB` in step 5) caused SSMS's IntelliSense **Error List** to report `Could not locate entry in sysdatabases for database 'LedgerDemoDB'` and `Invalid object name 'dbo.AccountBalance_Ledger'` after the drop completed.
+- **Resolution:** Verified in `ERRORLOG` (`10:47:14`, `10:54:35`, `10:56:32`) and via live inspection of `dbo.AccountBalance_Ledger` and `sp_verify_database_ledger` prior to final cleanup that the Ledger table, audit trail, cryptographic digest (`226` chars, verified block `0`), and `SINGLE_USER` database drop all executed cleanly.

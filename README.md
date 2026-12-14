@@ -4506,3 +4506,609 @@ END
 GO
 ```
 
+---
+
+## Part 15: `Database.Recap.Questions v1.0` — Gap-Fill Theory & Hands-On Labs
+
+This section covers **only the uncovered questions** from `Database.Recap.Questions v1.0.txt` so there is zero duplication with earlier parts.
+
+> **Already Covered Elsewhere in This Repository (Cross-Reference):**
+> - **Instance limits (`50`), Patching (`CU`s + `GDR`s), Browser Service (`UDP 1434`), Windows vs. SQL Auth & Client Troubleshooting:** [Part 3](#part-3-sqlmisc1--theory--troubleshooting-questions)
+> - **System-Versioned Temporal / History Tables (Loop + `AdventureWorksLT2022` Demo):** [Part 8](#part-8-system-versioned-temporal-tables-adventureworkslt2022-history-table)
+> - **`TempDB` Access, Query Design Advice, Multiple Files, Speedups, `MAXSIZE`, and SQL 2025 Resource Governor (`GROUP_MAX_TEMPDB_DATA_MB`):** [Part 9](#part-9-tempdb-architecture-sizing-file-placement--governance)
+> - **12-Month IT-Revision Unplanned Restart & Recovery Time Audit Report:** [Part 10](#part-10-it-revision-compliance-report--unplanned-restarts--recovery-time-12-month-audit)
+
+---
+
+### Step 15.1 — Server Architecture, Service Management & `sa` Security
+
+#### 1. Describe a SQL Server Instance in One Sentence
+- A **SQL Server instance** is an isolated installation of the Database Engine (and its associated Windows service, system databases `master`/`model`/`msdb`/`tempdb`, memory/CPU allocation, and security principals) that manages its own user databases independently of any other instance on the same host.
+
+#### 2. Administrative Service Management & Why One Method Is Preferred
+| Tool / Method | How It Works | Verdict |
+| :--- | :--- | :--- |
+| **SQL Server Configuration Manager** (`SQLServerManager*.msc`) | Native SQL management console that controls services (`MSSQL$EXO`, `SQLAgent$EXO`, `SQLBrowser`), startup parameters (`-m`, `-T`), and network protocols (`TCP/IP`, `Shared Memory`). | **De facto preferred tool!** |
+| **`services.msc`** (Windows Services) | Generic OS service GUI; can start/stop/restart services, **but** should not be used to change service accounts or passwords. | Safe for simple start/stop only |
+| **SSMS (Object Explorer)** | Right-click instance/SQL Agent $\rightarrow$ *Start / Stop / Restart* (cannot start a stopped SQL Engine if you aren't connected). | Convenient for Agent / restarts |
+| **PowerShell / `sc.exe` / `net start`** | Scripted automation (`Restart-Service 'MSSQL$EXO' -Force`). | Great for automation scripts |
+
+- **Why SQL Server Configuration Manager is preferred:** Whenever you change a SQL Server **service account or password**, SQL Server Configuration Manager automatically updates the Windows **security SID/ACL permissions** on `.mdf`/`.ldf`/backup folders, **registry keys**, **Kerberos SPN** registration permissions, and **Windows Server Failover Cluster** checkpoints. Changing service credentials inside `services.msc` skips those internal permissions and commonly breaks SQL Server startup or Always On / Agent connectivity.
+
+#### 3. What Port Number Does the SQL Engine Listen On?
+- A **Default Instance** (`MSSQLSERVER`) listens on static **TCP port `1433`** by default.
+- A **Named Instance** (such as `.\EXO`) uses a **dynamic TCP port** assigned at startup by default (resolved via the SQL Server Browser Service on **UDP `1434`**) unless pinned to a static port in SQL Server Configuration Manager. *(Dedicated Admin Connection uses TCP `1434` by default).*
+
+#### 4. The `sa` Login (`sysadmin`) — Permissions, Disabling & Non-Production Use
+- **Permissions:** The built-in **`sa`** (System Administrator) login is a permanent member of the **`sysadmin`** fixed server role—it bypasses all database-level permission checks, can read/modify/drop any database or login, reconfigure server settings (`sp_configure`), and execute OS commands via `xp_cmdshell` (if enabled).
+- **Why disabling `sa` is recommended:**
+  1. **`sa` is the #1 brute-force target** because every automated SQL attack knows the exact username `sa` exists.
+  2. **Breaks auditing & accountability:** If multiple DBAs or apps share `sa`, logs (`ERRORLOG`, `sys.dm_exec_sessions`, Default Trace) cannot tell *which* person made a destructive change.
+- **Would you use `sa` in a non-production Test scenario?**
+  - **No** (except during initial bootstrap if no Windows admin exists yet). Even in Test/QA, applications and developers should run with the **same least-privilege AD/SQL accounts** planned for Production (`db_datareader` / `db_datawriter` / scoped stored-proc `EXECUTE`). Testing with `sa` hides missing permissions (`Msg 229`), broken schemas, and cross-DB ownership bugs until the night you deploy to Production.
+
+---
+
+### Step 15.2 — Backup Strategy, `master` Loss, One-Time Restore & Backup Traps
+
+#### 1. Production Backup Schedule & What Files Need Backing Up
+| Cadence | What Runs | Files / Objects Backed Up |
+| :--- | :--- | :--- |
+| **Every 15 min (Business Hours) / Hourly** | **Transaction Log Backup (`LOG`)** on `FULL` recovery DBs | `.trn` — transaction log records since the last log backup (enables Point-in-Time recovery). |
+| **Daily (Nightly, e.g. `23:00`)** | **Differential Backup (`DIFF`)** + **System DB Full Backups** (`master`, `model`, `msdb`) | `.dif` for large DBs (or Daily `FULL` for small/medium DBs) + `master`/`model`/`msdb` `.bak`. |
+| **Weekly (e.g. Sunday `01:00`)** | **Full Backup (`FULL`)** of all user & system databases | `.bak` — complete self-contained baseline (and restarts the Differential base). |
+| **Monthly (1st / Last Sunday)** | **Archive Full Backup (`COPY_ONLY` or Long-Term Copy)** | Self-contained `.bak` copied to long-term compliance storage without resetting the weekly Diff chain. |
+| **On Creation / Change (Critical!)** | **Encryption Keys & Certificates** | **Service Master Key (SMK)**, **Database Master Key (DMK)**, **TDE / Backup Certificates + Private Keys** (`.cer` + `.pvk`), plus SSIS/SQL Agent config & Linked Server scripts. *(Without the TDE certificate, a `.bak` is completely unrecoverable!)* |
+
+#### 2. Where to Store Backups & For How Long (Months)
+- **Professional Storage Rule (3-2-1 Rule):** **Never** store backups exclusively on the same physical disk or server as the live `.mdf`/`.ldf` files (a storage failure or ransomware attack would destroy both database and backups together). Write backups to a **dedicated off-host backup share / NAS / SAN snapshot or immutable object storage (e.g., Azure Blob / S3 Object Lock)**, with an off-site / air-gapped copy.
+- **Retention Period (Months):**
+  - *Operational quick-restore tier:* **1 month (30 days)** of Full/Diff/Log chains on fast storage.
+  - *Monthly compliance archive tier:* **12 months** (standard IT-revision baseline), or **60–84 months (5–7 years)** in regulated finance/healthcare/ERP environments (aligned with GDPR / bookkeeping laws).
+
+#### 3. Recovering If You Lose the `master` System Database
+1. **If you have a current `master` backup (Standard Recovery):**
+   - Stop **SQL Server Agent** (and apps) so nothing steals the single connection.
+   - Start the SQL Engine in **Single-User Mode** (`-m"SQLCMD"`) via SQL Server Configuration Manager or elevated CMD (`sqlservr.exe -s EXO -m"SQLCMD"`).
+   - Connect locally via `sqlcmd` and run:
+     ```sql
+     RESTORE DATABASE [master]
+     FROM DISK = N'\\BackupServer\SQL\master_latest.bak'
+     WITH REPLACE;
+     GO
+     ```
+   - Remove `-m`, restart the SQL Engine normally, and verify logins, linked servers, and database states (`msdb`/`model` if also damaged).
+2. **If you have NO usable `master` backup (Worst-Case Rebuild):**
+   - Run SQL Server media `Setup.exe /QUIET /ACTION=REBUILDDATABASE /INSTANCENAME=EXO /SQLSYSADMINACCOUNTS="BUILTIN\Administrators" /SAPWD="..."` to recreate blank system databases.
+   - Re-apply the **exact same Cumulative Update (CU)** that was installed prior to the crash so system table schemas match user databases.
+   - Re-attach or restore `msdb`/`model` and all user databases, then recreate missing logins/linked servers.
+
+#### 4. How Can You Be Certain a Backup File Actually Works?
+- **`RESTORE VERIFYONLY`** only checks the backup header and page checksums (`WITH CHECKSUM`)—it does **not** prove the database can come online cleanly or pass integrity checks.
+- **The only 100% proof** is an **automated scheduled Test Restore (`RESTORE DATABASE ...` onto a separate Test/Validation server) followed immediately by `DBCC CHECKDB (...) WITH NO_INFOMSGS, ALL_ERRORMSGS`**. *(Bonus: verifying test restores also validates your documented RTO/recovery procedures.)*
+
+#### 5. Can Clients Use the Database While a Backup Runs?
+- **Yes — SQL Server backups are fully online operations.** Clients can continue executing `SELECT`, `INSERT`, `UPDATE`, and `DELETE` while a `FULL`, `DIFFERENTIAL`, or `LOG` backup runs.
+- **How it works:** SQL Server reads allocated data extents directly from disk and simultaneously records any pages modified *during* the backup from the transaction log up to the final backup LSN so the restored database is transactionally consistent. The only client impact is **extra read/write disk I/O (and brief latch/buffer churn)**—never table locks.
+
+#### 6. Who Can Restore SQL Server Backups & Securing a One-Time Manual T-SQL Restore
+- **Who can restore by default:**
+  - **`sysadmin`** fixed server role (any database, any server).
+  - **`dbcreator`** fixed server role (can restore and *create new* databases).
+  - **`db_owner`** fixed database role (can **only** overwrite an *already-existing* database where they are `db_owner`, and cannot create a brand-new DB or restore over another database).
+- **Scenario — A normal user must run a one-time manual T-SQL restore safely:**
+  - **Never** grant `sysadmin` or leave `dbcreator` permanently enabled!
+  - **Best Practice (Certificate-Signed Stored Procedure + Immediate Revoke / Expiry):**
+    1. Create a **dedicated, parameterized stored procedure** in `master` (e.g., `dbo.usp_OneTimeRestore_TargetDB`) containing the exact `RESTORE DATABASE ... FROM DISK = ... WITH REPLACE` statement (no dynamic arbitrary file paths or SQL injection).
+    2. Create a **Certificate** in `master`, create a certificate-mapped login granted only the minimum required role (`dbcreator` / `ALTER ANY DATABASE`), and **sign the procedure** (`ADD SIGNATURE`) with that certificate (`COUNTER SIGNATURE` / certificate login holds privilege, not the caller!).
+    3. Grant `EXECUTE` on that single procedure to the normal user (`GRANT EXECUTE ON dbo.usp_OneTimeRestore_TargetDB TO [Domain\NormalUser]`).
+    4. Have the procedure **self-revoke** (`REVOKE EXECUTE ...`) or drop itself immediately after `RESTORE DATABASE` succeeds—giving zero persistent elevated server permissions before or after that single restore.
+
+#### 7. Are Backup Files Encrypted by Default in SQL Server 2025?
+- **No.** Backups (`BACKUP DATABASE`) are **unencrypted by default**—anyone with read access to the `.bak` file on disk/share can restore it onto their own SQL instance unless you configure:
+  - **Transparent Data Encryption (TDE)** on the database (encrypts data at rest and backups automatically), **or**
+  - **Native Backup Encryption** (`BACKUP DATABASE ... WITH ENCRYPTION (ALGORITHM = AES_256, SERVER CERTIFICATE = [...])`).
+
+#### 8. `CHECKDB` Finds Two Corrupted Databases on the Same Instance Within One Week — What Does That Tell You?
+- Two independent databases corrupting on the same host within 7 days is almost **never a coincidence or T-SQL/user bug**—it is a flashing red alarm for a **shared underlying hardware, storage, or I/O subsystem failure**:
+  - Failing RAID controller / SAN cache battery / HBA firmware bug
+  - Bad NVMe/SSD blocks or failing storage path/cabling
+  - Faulty server RAM (bit flips without ECC) or unstable power/unclean shutdowns
+  - Antivirus / filter driver corrupting open `.mdf`/`.ldf` handles
+- **Action:** Treat it as an emergency infrastructure incident—check Windows `System` Event Logs (disk/Storport/NTFS warnings), storage health telemetry, and prepare clean off-host backups before restoring onto known-healthy storage.
+
+#### 9. Switched `SIMPLE` → `FULL` + Daily Transaction Log Backups: Can You Do Point-in-Time Recovery Now?
+- **No — not until you take a base `FULL` backup!**
+- Switching from `SIMPLE` to `FULL` **does not start the transaction log chain**. SQL Server remains in **"pseudo-simple"** mode until the **first non-`COPY_ONLY` `FULL` database backup** completes. Running `BACKUP LOG` beforehand fails with **`Msg 4214` (*"BACKUP LOG cannot be performed because there is no current database backup."*)**.
+
+#### 10. Does SQL Server Accept File Extensions Other Than `.bak`?
+- **Yes.** Extensions such as `.bak` (full), `.dif` (differential), and `.trn` (log) are **purely DBA naming conventions**. SQL Server reads the internal Microsoft Tape Format (**MTF**) binary header inside the file—it works identically if you name a backup `.sqlbak`, `.bkp`, `.dat`, or omit an extension altogether.
+
+---
+
+### Step 15.3 — `CHECKDB` Scheduling, Indexing, `nvarchar(max)`, `.ldf` & `SELECT @@VERSION`
+
+#### 1. `DBCC CHECKDB` Frequency, Timing & Client Concurrency
+- **How often & what time of day:** Run `DBCC CHECKDB` **daily** if your maintenance window allows (or **at least weekly**, e.g., Sunday `01:00–05:00`) during **off-peak hours**. For multi-terabyte VLDBs where `CHECKDB` exceeds the maintenance window, offload `CHECKDB` daily onto a **restored backup validation server** (as already practiced via your automated `CheckDB` job in Part 6).
+- **Can clients use the database while `DBCC CHECKDB` runs?** **Yes.** `DBCC CHECKDB` creates a hidden, read-only internal **Database Snapshot** (`WITH TABLERESULTS`/online check) so queries and writes continue normally—only **CPU, disk reads, and `tempdb` usage** increase while it runs.
+
+#### 2. Database Indexes — Purpose, Clustered vs. Non-Clustered, Fastest Index & Trade-offs
+- **Purpose:** Indexes organize key columns into balanced **B-Tree** structures so SQL Server locates matching rows in **`O(log N)`** seeks instead of scanning millions of pages (`Table Scan` / `Clustered Index Scan`).
+- **Clustered vs. Non-Clustered Index:**
+  - **Clustered Index:** **IS** the physical table data itself sorted in key order on the leaf pages (`1` maximum per table). No extra pointer lookup is needed once the leaf page is reached.
+  - **Non-Clustered Index:** A **separate B-Tree structure** storing the indexed column(s) + a **row locator** (the Clustered Index Key if a clustered index exists, or a `RID` physical page:slot pointer if the table is a Heap). Up to `999` per table. If columns aren't covered (`INCLUDE`), SQL Server performs an extra **Key Lookup** back to the clustered index.
+- **Fastest row-store index:** A **Unique Clustered Index** (or narrow **Covering Unique Non-Clustered Index**) on an equality predicate (`WHERE ID = @id`) — SQL Server traverses 3–4 B-Tree levels directly to the exact 8 KB page with zero key lookups and stops immediately after 1 row (`Unique Seek`).
+- **Why databases aren't filled with indexes on every column:**
+  1. **Write Amplification:** Every `INSERT`, `UPDATE`, and `DELETE` must synchronously update **every index** on that table (slowing OLTP writes and inflating transaction log generation).
+  2. **Storage & Backup Bloat:** Indexes can easily double or triple database `.mdf` size, backup duration, and Buffer Pool RAM consumption.
+  3. **Maintenance & Lock/Latch Overhead:** Larger index rebuilds, more statistics maintenance, and higher deadlock surface area.
+
+#### 3. Downside of Declaring Every Character Column as `nvarchar(max)`
+1. **Forces Off-Row / LOB Allocation & I/O Overhead:** Values over `8,000` bytes (or overflowing the 8,060-byte page limit) move to `LOB_DATA` off-row pages (`TEXT_MIX`/`LOB`), causing extra random page reads.
+2. **Cannot Be an Index Key Column:** SQL Server **forbids `nvarchar(max)`** in index keys (`Msg 1919` — key limit is `900` bytes clustered / `1,700` bytes non-clustered), crippling search/join performance unless using full-text search.
+3. **Massive Overestimated Memory Grants (`TempDB` Spills):** SQL Server estimates average row width at **`50%` of declared size** (and assumes **`4,000+` bytes per row** for `(max)` columns!)—resulting in huge unnecessary RAM **Memory Grants** for `SORT`/`HASH` operators, stealing memory from the Buffer Pool and forcing concurrent queries to spill to `TempDB`.
+4. **Disabled Features & Storage Waste:** `nvarchar` uses **2 bytes per character (UTF-16)** instead of 1 byte (`varchar` when ASCII/Latin suffices), and `(max)` prevents **In-Memory OLTP**, certain **Online operations**, and hurts Page Compression efficiency.
+
+#### 4. Purpose of the Transaction Log (`.ldf`) & Can You Disable It?
+- **Purpose:** Implements **Write-Ahead Logging (WAL)**—every data modification is written sequentially to `.ldf` *before* dirty data pages hit `.mdf`. This guarantees **ACID Atomicity & Durability**: `ROLLBACK TRANSACTION`, crash recovery (`Analysis` $\rightarrow$ `Redo` $\rightarrow$ `Undo`), Point-in-Time recovery (`BACKUP LOG ... STOPAT`), and Replication / Always On Availability Groups.
+- **Can you disable the transaction log?** **No—never.** Every SQL Server database requires at least one `.ldf` file. You can minimize log retention via the **`SIMPLE` recovery model** (which auto-truncates inactive log space at checkpoints) or `BULK_LOGGED` during bulk loads, **but logging itself cannot be turned off**.
+
+#### 5. `SELECT @@VERSION;` — What Happened to the `FROM` Clause?
+- In **T-SQL** (as in PostgreSQL/MySQL), the `FROM` clause is **optional** whenever a `SELECT` evaluates scalar constants, expressions, variables, or system functions like `@@VERSION`, `GETDATE()`, or `1 + 1`. *(By contrast, Oracle historically required `SELECT ... FROM DUAL` because its parser mandated a `FROM` table reference).*
+
+---
+
+### Step 15.4 — Hands-On Lab A: Fast Schema-Only Clone (`AdventureWorksLT2022SchemaOnly`) & Automated Schema Verification
+
+**Assignment Tasks:**
+1. *Create a copy of `AdventureWorksLT2022` without any data, named `AdventureWorksLT2022SchemaOnly`.*
+2. *The solution must execute as fast as possible.*
+3. *Find a way to check if the two database schemas are exactly alike.*
+
+#### How to do it
+The fastest native T-SQL command in SQL Server is **`DBCC CLONEDATABASE`** (clones database metadata and schemas in **~1–2 seconds** without copying a single data page). Passing `WITH NO_STATISTICS, NO_QUERYSTORE` creates a clean schema-only shell, and setting `READ_WRITE` allows schema experimentation afterward *(note the Microsoft diagnostic disclaimer below regarding production use)*.
+
+```sql
+USE [master];
+GO
+
+-- Drop target if re-running the lab
+IF DB_ID(N'AdventureWorksLT2022SchemaOnly') IS NOT NULL
+BEGIN
+    ALTER DATABASE [AdventureWorksLT2022SchemaOnly] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [AdventureWorksLT2022SchemaOnly];
+END
+GO
+
+-- 1. Create schema-only clone as fast as possible (~1.8 seconds on .\EXO)
+DECLARE @t0 DATETIME2(3) = SYSDATETIME();
+DBCC CLONEDATABASE (N'AdventureWorksLT2022', N'AdventureWorksLT2022SchemaOnly')
+WITH NO_STATISTICS, NO_QUERYSTORE, NO_INFOMSGS;
+SELECT DATEDIFF(MILLISECOND, @t0, SYSDATETIME()) AS CloneDurationMs;
+GO
+
+-- Optional: make the cloned database writable for testing (DBCC CLONEDATABASE defaults to READ_ONLY)
+ALTER DATABASE [AdventureWorksLT2022SchemaOnly] SET READ_WRITE WITH NO_WAIT;
+GO
+```
+
+**Verify Both Zero Data Rows and Exact Schema Equality (`Objects`, `Columns`, `Indexes`):**
+```sql
+-- 2. Verify physical row count in user tables is 0 (e.g., SalesLT.Customer)
+SELECT COUNT_BIG(*) AS CustomerRowsInSchemaOnly
+FROM [AdventureWorksLT2022SchemaOnly].SalesLT.Customer;
+GO
+
+-- 3. Automated symmetric EXCEPT check across Objects, Columns, and Indexes (all should return 0 mismatches!)
+SELECT 'ObjectsDiff' AS CheckScope, COUNT(*) AS MismatchCount FROM (
+    (SELECT s.name AS SchemaName, o.name AS ObjectName, o.type_desc
+     FROM AdventureWorksLT2022.sys.objects o JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0
+     EXCEPT
+     SELECT s.name, o.name, o.type_desc
+     FROM AdventureWorksLT2022SchemaOnly.sys.objects o JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0)
+    UNION ALL
+    (SELECT s.name, o.name, o.type_desc
+     FROM AdventureWorksLT2022SchemaOnly.sys.objects o JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0
+     EXCEPT
+     SELECT s.name, o.name, o.type_desc
+     FROM AdventureWorksLT2022.sys.objects o JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0)
+) diff_obj;
+
+SELECT 'ColumnsDiff' AS CheckScope, COUNT(*) AS MismatchCount FROM (
+    (SELECT s.name AS SchemaName, o.name AS ObjectName, c.name AS ColumnName, tp.name AS TypeName, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity
+     FROM AdventureWorksLT2022.sys.columns c
+     JOIN AdventureWorksLT2022.sys.objects o ON c.object_id = o.object_id
+     JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     JOIN AdventureWorksLT2022.sys.types tp ON c.user_type_id = tp.user_type_id
+     WHERE o.is_ms_shipped = 0
+     EXCEPT
+     SELECT s.name, o.name, c.name, tp.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity
+     FROM AdventureWorksLT2022SchemaOnly.sys.columns c
+     JOIN AdventureWorksLT2022SchemaOnly.sys.objects o ON c.object_id = o.object_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.types tp ON c.user_type_id = tp.user_type_id
+     WHERE o.is_ms_shipped = 0)
+    UNION ALL
+    (SELECT s.name, o.name, c.name, tp.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity
+     FROM AdventureWorksLT2022SchemaOnly.sys.columns c
+     JOIN AdventureWorksLT2022SchemaOnly.sys.objects o ON c.object_id = o.object_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.types tp ON c.user_type_id = tp.user_type_id
+     WHERE o.is_ms_shipped = 0
+     EXCEPT
+     SELECT s.name, o.name, c.name, tp.name, c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity
+     FROM AdventureWorksLT2022.sys.columns c
+     JOIN AdventureWorksLT2022.sys.objects o ON c.object_id = o.object_id
+     JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     JOIN AdventureWorksLT2022.sys.types tp ON c.user_type_id = tp.user_type_id
+     WHERE o.is_ms_shipped = 0)
+) diff_col;
+
+SELECT 'IndexesDiff' AS CheckScope, COUNT(*) AS MismatchCount FROM (
+    (SELECT s.name AS SchemaName, o.name AS TableName, i.name AS IndexName, i.type_desc, i.is_unique, i.is_primary_key
+     FROM AdventureWorksLT2022.sys.indexes i
+     JOIN AdventureWorksLT2022.sys.objects o ON i.object_id = o.object_id
+     JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0 AND i.name IS NOT NULL
+     EXCEPT
+     SELECT s.name, o.name, i.name, i.type_desc, i.is_unique, i.is_primary_key
+     FROM AdventureWorksLT2022SchemaOnly.sys.indexes i
+     JOIN AdventureWorksLT2022SchemaOnly.sys.objects o ON i.object_id = o.object_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0 AND i.name IS NOT NULL)
+    UNION ALL
+    (SELECT s.name, o.name, i.name, i.type_desc, i.is_unique, i.is_primary_key
+     FROM AdventureWorksLT2022SchemaOnly.sys.indexes i
+     JOIN AdventureWorksLT2022SchemaOnly.sys.objects o ON i.object_id = o.object_id
+     JOIN AdventureWorksLT2022SchemaOnly.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0 AND i.name IS NOT NULL
+     EXCEPT
+     SELECT s.name, o.name, i.name, i.type_desc, i.is_unique, i.is_primary_key
+     FROM AdventureWorksLT2022.sys.indexes i
+     JOIN AdventureWorksLT2022.sys.objects o ON i.object_id = o.object_id
+     JOIN AdventureWorksLT2022.sys.schemas s ON o.schema_id = s.schema_id
+     WHERE o.is_ms_shipped = 0 AND i.name IS NOT NULL)
+) diff_idx;
+GO
+```
+
+*(Note: For a **production-supported** schema-only deployment instead of a diagnostic clone, use **DACPAC** (`SqlPackage.exe /Action:Extract` + `/Action:Publish` or SSMS **Export Data-tier Application** / **Tasks $\rightarrow$ Generate Scripts (Schema Only)**), and compare schemas using Visual Studio **Schema Compare** or `SqlPackage /Action:DeployReport`.)*
+
+#### Key Learnings & Intentional Traps
+- **Trap 1 (`sys.partitions.rows` Lies After `DBCC CLONEDATABASE`):** Even with `0` actual rows on disk, `sys.partitions.rows` inside a cloned database still shows the cloned catalog row counts (`4,280` total rows in `AdventureWorksLT2022SchemaOnly`), whereas `SELECT COUNT_BIG(*)` on user tables returns `0`! Always separate `DBCC CLONEDATABASE` and subsequent `ALTER DATABASE` / schema checks with `GO` batch boundaries.
+- **Trap 2 (`DBCC CLONEDATABASE` Production Restriction):** SQL Server prints *"This database should be used for diagnostic purposes only and is not supported for use in a production environment."* Never promote a `DBCC CLONEDATABASE` shell to Production; use DACPAC or `Generate Scripts` for Prod deployments.
+
+---
+
+### Step 15.5 — Hands-On Lab B: Space Usage Across **All User Databases + `TempDB`** (2 Rows Each) & Shrink Pros/Cons
+
+Part 12 ran `sys.database_files` + `FILEPROPERTY(..., 'SpaceUsed')` only inside `AdventureWorks2022`. The recap assignment asks for **all user databases plus `TempDB`**, outputting **2 rows per database** (`Data Files` and `Transaction Log`).
+
+#### How to do it
+Because `FILEPROPERTY(name, 'SpaceUsed')` requires running inside each database's own `USE [...]` context, this script iterates cleanly across all online user databases plus `tempdb`:
+
+```sql
+USE [master];
+GO
+SET NOCOUNT ON;
+
+IF OBJECT_ID(N'tempdb..#SpaceReport') IS NOT NULL DROP TABLE #SpaceReport;
+CREATE TABLE #SpaceReport (
+    DatabaseName     SYSNAME,
+    FileCategory     NVARCHAR(20),
+    FileCount        INT,
+    TotalAllocatedMB DECIMAL(12, 2),
+    UsedSpaceMB      DECIMAL(12, 2),
+    FreeSpaceMB      DECIMAL(12, 2),
+    UsedPct          DECIMAL(5, 2)
+);
+
+DECLARE @db SYSNAME, @cmd NVARCHAR(MAX);
+DECLARE cur CURSOR LOCAL FAST_FORWARD FOR
+    SELECT name
+    FROM sys.databases
+    WHERE state_desc = N'ONLINE'
+      AND (database_id > 4 OR name = N'tempdb')
+    ORDER BY CASE WHEN name = N'tempdb' THEN 0 ELSE 1 END, name;
+
+OPEN cur;
+FETCH NEXT FROM cur INTO @db;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SET @cmd = N'USE ' + QUOTENAME(@db) + N';
+    INSERT INTO #SpaceReport
+    SELECT
+        DB_NAME(),
+        CASE df.[type] WHEN 0 THEN N''Data Files'' WHEN 1 THEN N''Transaction Log'' END,
+        COUNT(*),
+        CAST(SUM(CAST(df.size AS BIGINT)) * 8.0 / 1024.0 AS DECIMAL(12, 2)),
+        CAST(SUM(CAST(FILEPROPERTY(df.name, ''SpaceUsed'') AS BIGINT)) * 8.0 / 1024.0 AS DECIMAL(12, 2)),
+        CAST(SUM(CAST(df.size - FILEPROPERTY(df.name, ''SpaceUsed'') AS BIGINT)) * 8.0 / 1024.0 AS DECIMAL(12, 2)),
+        CAST(SUM(CAST(FILEPROPERTY(df.name, ''SpaceUsed'') AS BIGINT)) * 100.0 / NULLIF(SUM(CAST(df.size AS BIGINT)), 0) AS DECIMAL(5, 2))
+    FROM sys.database_files df
+    WHERE df.[type] IN (0, 1)
+    GROUP BY CASE df.[type] WHEN 0 THEN N''Data Files'' WHEN 1 THEN N''Transaction Log'' END;';
+
+    EXEC sp_executesql @cmd;
+    FETCH NEXT FROM cur INTO @db;
+END
+CLOSE cur;
+DEALLOCATE cur;
+
+SELECT * FROM #SpaceReport ORDER BY DatabaseName, FileCategory;
+DROP TABLE #SpaceReport;
+GO
+```
+
+#### Benefits & Disadvantages of Shrinking Data and Log Files
+| File Type | Potential Benefit | Serious Disadvantages / Why DBAs Avoid Scheduled Shrinks |
+| :--- | :--- | :--- |
+| **Data Files (`.mdf` / `.ndf`)** | Reclaims large unused disk space **after a rare, permanent bulk purge** (e.g., dropping/archiving 70% of an entire database permanently). | **Causes severe index fragmentation** (`DBCC SHRINKFILE` moves tail pages backward into the first free slots in reverse order, shattering B-Tree logical order!), consumes heavy CPU/I/O/locks, bloats the transaction log, and forces slow **autogrowth stalls** the next day when data grows back. |
+| **Transaction Log (`.ldf`)** | Reclaims massive bloat **after a one-time runaway transaction or missed log backup**, or fixes **excessive VLF counts** (shrink to minimal size + re-grow in fixed increments, e.g., `512 MB`/`1024 MB`). | If you shrink the `.ldf` below its normal active working set, SQL Server immediately autogrows it again—and **`.ldf` files cannot use Instant File Initialization**, forcing synchronous OS zero-initialization that stalls active transactions! |
+
+---
+
+### Step 15.6 — Hands-On Lab C: SQL Server 2025 Ledger Table (Record *Who* Modified Data with Maximum Security & Minimum Effort)
+
+**Assignment Task:** *You need to record who is modifying data in a SQL Server 2025 database table. Find a solution that maximizes security while balancing easy setup with minimum effort.*
+
+*(Also aligned with **Module 04** of Microsoft's [`sqlworkshops-sql2022workshop`](https://github.com/microsoft/sqlworkshops-sql2022workshop).)*
+
+#### Why **Updatable Ledger Tables** Win Over Plain Triggers / CDC / Temporal Tables Alone
+- A traditional DML trigger or Temporal Table records changes, **but a rogue DBA / `sysadmin` can secretly tamper with the history table or disable the trigger**.
+- **SQL Server Ledger (`LEDGER = ON`)** requires **zero triggers and a single `WITH (...)` clause**, automatically captures **both** historical row versions **and** exact cryptographic **SHA-256 Merkle block hashes** (`sys.database_ledger_transactions` + `sys.database_ledger_blocks`) along with **`principal_name` (who)** and **`commit_time` (when)**—so even a `sysadmin` cannot alter historical audit entries undetected!
+
+#### How to do it
+Run this self-contained test in a sandbox database `LedgerDemoDB` (verified on `.\EXO` SQL Server 2025):
+
+```sql
+USE [master];
+GO
+
+IF DB_ID(N'LedgerDemoDB') IS NOT NULL
+BEGIN
+    ALTER DATABASE [LedgerDemoDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [LedgerDemoDB];
+END
+CREATE DATABASE [LedgerDemoDB];
+GO
+-- Snapshot Isolation is required before running sp_verify_database_ledger
+ALTER DATABASE [LedgerDemoDB] SET ALLOW_SNAPSHOT_ISOLATION ON;
+GO
+
+USE [LedgerDemoDB];
+GO
+
+-- 1. Create an Updatable Ledger Table (1 clause — zero triggers needed!)
+CREATE TABLE dbo.AccountBalance (
+    AccountID  INT NOT NULL PRIMARY KEY,
+    HolderName NVARCHAR(100) NOT NULL,
+    Balance    DECIMAL(18, 2) NOT NULL
+)
+WITH (
+    SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.AccountBalanceHistory),
+    LEDGER = ON
+);
+GO
+
+-- 2. Perform INSERT, UPDATE, and DELETE operations
+INSERT INTO dbo.AccountBalance (AccountID, HolderName, Balance)
+VALUES (1, N'Alice', 1000.00), (2, N'Bob', 500.00);
+
+UPDATE dbo.AccountBalance SET Balance = Balance + 250.00 WHERE AccountID = 1;
+DELETE FROM dbo.AccountBalance WHERE AccountID = 2;
+GO
+
+-- 3. Audit WHO modified WHAT and WHEN via the auto-generated Ledger View
+SELECT
+    l.AccountID,
+    l.HolderName,
+    l.Balance,
+    l.ledger_transaction_id,
+    l.ledger_operation_type_desc,
+    t.commit_time,
+    t.principal_name
+FROM dbo.AccountBalance_Ledger l
+JOIN sys.database_ledger_transactions t
+    ON l.ledger_transaction_id = t.transaction_id
+ORDER BY l.ledger_transaction_id, l.ledger_sequence_number;
+GO
+
+-- 4. Generate cryptographic digest & verify tamper-free integrity
+DECLARE @DigestResult TABLE (database_digest NVARCHAR(MAX));
+INSERT INTO @DigestResult EXEC sys.sp_generate_database_ledger_digest;
+
+DECLARE @digest NVARCHAR(MAX) = (SELECT TOP (1) database_digest FROM @DigestResult);
+SELECT @digest AS LedgerDigestJson;
+
+EXEC sys.sp_verify_database_ledger @digests = @digest;
+GO
+
+-- 5. Optional cleanup when done inspecting
+USE [master];
+ALTER DATABASE [LedgerDemoDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+DROP DATABASE [LedgerDemoDB];
+GO
+```
+
+#### Key Learnings & Intentional Traps
+- **Trap 1 (`sp_generate_database_ledger_digest` Signature):** `sys.sp_generate_database_ledger_digest` takes **no parameters** and outputs a single-column result set (`database_digest`), so capture it via `INSERT INTO @TableVar EXEC sys.sp_generate_database_ledger_digest;` before passing `@digest` to `sp_verify_database_ledger`.
+- **Trap 2 (`Msg 37498`):** Running `sys.sp_verify_database_ledger` fails with `Msg 37498` unless **`ALLOW_SNAPSHOT_ISOLATION ON`** is enabled on the database.
+- **Alternative When Auditing `SELECT` Reads Too:** Ledger records data *modifications* (`INSERT`/`UPDATE`/`DELETE`). If compliance also requires tracking **`SELECT` reads**, pair Ledger with **SQL Server Audit** (`DATABASE AUDIT SPECIFICATION` logging `SELECT, INSERT, UPDATE, DELETE` to an off-box `.sqlaudit` file).
+
+---
+
+## Part 16: Microsoft `sqlworkshops` (`aka.ms/sqlworkshops`) — Local SQL Server 2025 Workshop Labs
+
+This section adapts the locally runnable modules from Microsoft Engineering's official [aka.ms/sqlworkshops](https://aka.ms/sqlworkshops) (`microsoft/sqlworkshops` $\rightarrow$ [`microsoft/sqlworkshops-sql2022workshop`](https://github.com/microsoft/sqlworkshops-sql2022workshop)) for your local **SQL Server 2025 (`.\EXO`)** instance—without requiring a paid Azure subscription, OpenShift cluster, or deprecated Big Data Clusters.
+
+### Step 16.1 — Workshop Material Assessment (`aka.ms/sqlworkshops`)
+
+| Workshop / Module on `aka.ms/sqlworkshops` | Can We Use It on `.\EXO`? | Verdict & Notes |
+| :--- | :--- | :--- |
+| **`sqlworkshops-sql2022workshop` — Module 04** (`Ledger` & Engine Scalability) | **Yes (100% Local)** | Covered directly in **Step 15.6** (SQL Server 2025 Ledger demo). |
+| **`sqlworkshops-sql2022workshop` — Module 03** (`Built-in Query Intelligence` & Query Store) | **Yes (100% Local)** | Covered below in **Step 16.2** (Query Store + Memory Grant Feedback on compatibility level `170`). |
+| **`sqlworkshops-sql2022workshop` — Module 06** (`New T-SQL Capabilities`) | **Yes (100% Local)** | Covered below in **Step 16.3** (`DATE_BUCKET`, `DATETRUNC`, `GREATEST`/`LEAST`, `GENERATE_SERIES`, `STRING_SPLIT` ordinal, `WINDOW`). |
+| **`sqlworkshops-sql2022workshop` — Module 02** (`Azure Connected`) & **`sqlworkshops-azuresqllabs`** | **No (Cloud Paid Infra)** | Requires your own Azure subscription, Azure SQL Managed Instance, Synapse, or Arc servers (`sqlworkshops-azuresqlworkshop` link currently returns 404). |
+| **`sqlworkshops-sql2022workshop` — Module 05** (`Data Virtualization / S3`) | **Optional Extra** | Requires installing the PolyBase feature + configuring an S3-compatible object store endpoint. |
+| **Archived Repos** (`bdc`, `bdconopenshift`, `k8stobdc`, `sqlg2c`) | **Skip** | Deprecated / retired Big Data Clusters & Red Hat OpenShift workshops. |
+
+---
+
+### Step 16.2 — Module 03 Lab: Query Store & Intelligent Query Processing (`IQP_Workshop_Lab`)
+
+In SQL Server 2022–2025, **Query Store** is enabled by default on newly created user databases (`COMPATIBILITY_LEVEL = 170` on SQL Server 2025) and powers **Intelligent Query Processing (IQP)** features such as **Memory Grant Feedback** (`persisted in Query Store!`), **CE Feedback**, and **DOP Feedback** automatically with zero application code changes.
+
+#### How to do it
+Create a skewed workload in `IQP_Workshop_Lab`, inspect captured execution metrics in **Query Store**, and observe **Memory Grant Feedback (`FEEDBACK_VALID`)** persisted inside `sys.query_store_plan_feedback`:
+
+```sql
+USE [master];
+GO
+
+IF DB_ID(N'IQP_Workshop_Lab') IS NOT NULL
+BEGIN
+    ALTER DATABASE [IQP_Workshop_Lab] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [IQP_Workshop_Lab];
+END
+CREATE DATABASE [IQP_Workshop_Lab];
+GO
+ALTER DATABASE [IQP_Workshop_Lab] SET COMPATIBILITY_LEVEL = 170;
+ALTER DATABASE [IQP_Workshop_Lab] SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, QUERY_CAPTURE_MODE = ALL);
+GO
+
+USE [IQP_Workshop_Lab];
+GO
+
+-- 1. Build a skewed dataset (5 rows for RegionID=2 vs 50,000 rows for RegionID=1)
+CREATE TABLE dbo.OrdersSkewed (
+    OrderID  INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    RegionID INT NOT NULL,
+    Amount   DECIMAL(10, 2) NOT NULL,
+    Payload  CHAR(200) NOT NULL DEFAULT ('X')
+);
+
+INSERT INTO dbo.OrdersSkewed (RegionID, Amount)
+SELECT 2, value * 10.0 FROM GENERATE_SERIES(1, 5);
+
+INSERT INTO dbo.OrdersSkewed (RegionID, Amount)
+SELECT 1, value * 1.5 FROM GENERATE_SERIES(1, 50000);
+
+CREATE NONCLUSTERED INDEX IX_OrdersSkewed_RegionID
+    ON dbo.OrdersSkewed (RegionID) INCLUDE (Amount);
+UPDATE STATISTICS dbo.OrdersSkewed WITH FULLSCAN;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_GetOrdersByRegion @RegionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT COUNT_BIG(*) AS RowCnt, SUM(Amount) AS TotalAmt
+    FROM dbo.OrdersSkewed
+    WHERE RegionID = @RegionID;
+END
+GO
+
+-- 2. Execute across skewed parameters to populate Query Store & IQP Feedback
+EXEC dbo.usp_GetOrdersByRegion @RegionID = 2;
+EXEC dbo.usp_GetOrdersByRegion @RegionID = 1;
+GO 2
+
+-- Flush in-memory Query Store buffers to disk before inspecting DMVs
+EXEC sys.sp_query_store_flush_db;
+GO
+
+-- 3. Inspect captured Query Store runtime statistics
+SELECT
+    q.query_id,
+    p.plan_id,
+    rs.count_executions,
+    CAST(rs.avg_duration / 1000.0 AS DECIMAL(10, 3)) AS AvgDurationMs,
+    CAST(rs.avg_logical_io_reads AS DECIMAL(12, 1)) AS AvgLogicalReads,
+    LEFT(qt.query_sql_text, 90) AS QuerySnippet
+FROM sys.query_store_query q
+JOIN sys.query_store_query_text qt ON q.query_text_id = qt.query_text_id
+JOIN sys.query_store_plan p        ON q.query_id = p.query_id
+JOIN sys.query_store_runtime_stats rs ON p.plan_id = rs.plan_id
+WHERE qt.query_sql_text LIKE N'%OrdersSkewed%'
+  AND qt.query_sql_text LIKE N'%@RegionID%'
+ORDER BY rs.avg_logical_io_reads DESC;
+
+-- 4. Inspect persisted Intelligent Query Processing (IQP) Feedback!
+SELECT feature_desc, state_desc, feedback_data
+FROM sys.query_store_plan_feedback;
+GO
+
+-- 5. Clean up lab database when finished
+USE [master];
+ALTER DATABASE [IQP_Workshop_Lab] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+DROP DATABASE [IQP_Workshop_Lab];
+GO
+```
+
+#### What It Achieves
+- Confirms `sys.query_store_runtime_stats` captures exact execution counts, millisecond duration, and logical reads per `query_id`/`plan_id`.
+- Shows **`Memory Grant Feedback` (`FEEDBACK_VALID`)** persisted directly inside `sys.query_store_plan_feedback` (so the learned grant survives server restarts and plan cache evictions—a major upgrade introduced in SQL Server 2022 and enhanced in SQL Server 2025).
+- In Production emergencies, you can also freeze a known-good execution plan using `EXEC sys.sp_query_store_force_plan @query_id = ..., @plan_id = ...;` (and undo with `sp_query_store_unforce_plan`).
+
+---
+
+### Step 16.3 — Module 06 Lab: Modern T-SQL Enhancements on `AdventureWorksLT2022`
+
+These T-SQL features from **`sqlworkshops-sql2022workshop` Module 06** replace legacy multi-line workarounds (`CASE` expressions, recursive numbers CTEs, messy `DATEADD`/`DATEDIFF` math, `ISNULL` sentinel comparisons) with concise, readable native functions on **`AdventureWorksLT2022`** (compatibility level `160`+):
+
+```sql
+USE [AdventureWorksLT2022];
+GO
+
+-- 1. DATE_BUCKET + DATETRUNC: Clean weekly / monthly time-series bucketing
+SELECT TOP (5)
+    DATE_BUCKET(DAY, 7, OrderDate) AS WeekBucket,
+    DATETRUNC(MONTH, OrderDate)    AS OrderMonth,
+    COUNT(*)                       AS OrdersInBucket,
+    SUM(TotalDue)                  AS BucketRevenue
+FROM SalesLT.SalesOrderHeader
+GROUP BY DATE_BUCKET(DAY, 7, OrderDate), DATETRUNC(MONTH, OrderDate)
+ORDER BY WeekBucket;
+
+-- 2. GREATEST / LEAST + IS DISTINCT FROM (NULL-safe comparison without COALESCE hacks)
+SELECT TOP (5)
+    ProductID,
+    Name,
+    StandardCost,
+    ListPrice,
+    GREATEST(StandardCost * 1.25, ListPrice * 0.90, 50.00) AS PriceFloor,
+    LEAST(ListPrice, 1500.00)                              AS CappedPrice
+FROM SalesLT.Product
+WHERE SellEndDate IS DISTINCT FROM NULL
+ORDER BY ProductID;
+
+-- 3. STRING_SPLIT(..., 1) with position ordinal + GENERATE_SERIES (replaces Tally/Numbers CTEs)
+SELECT s.value AS TagName, s.ordinal AS TagPosition
+FROM STRING_SPLIT(N'SQL2025,QueryStore,Ledger,Temporal,TempDB', N',', 1) s;
+
+SELECT value AS SlotNo
+FROM GENERATE_SERIES(10, 50, 10);
+
+-- 4. Named WINDOW clause (define window frame once, reuse across multiple aggregates)
+SELECT TOP (5)
+    SalesOrderID,
+    CustomerID,
+    TotalDue,
+    SUM(TotalDue) OVER w AS Running3OrderTotal,
+    AVG(TotalDue) OVER w AS Moving3OrderAvg
+FROM SalesLT.SalesOrderHeader
+WINDOW w AS (ORDER BY SalesOrderID ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+ORDER BY SalesOrderID;
+GO
+```
+
+#### Key Learnings & Intentional Traps
+- **Compatibility Level Requirement:** `GREATEST`, `LEAST`, `DATE_BUCKET`, `GENERATE_SERIES`, `IS DISTINCT FROM`, `STRING_SPLIT(..., 1)` ordinal, and named `WINDOW` clauses require database compatibility level **`160` or higher** (`AdventureWorksLT2022` and `AdventureWorks2022` already run at `160` on `.\EXO`; older restored DBs like `ERP_Demo` at `140` or `Corruption3` at `100` will reject `GENERATE_SERIES` / `GREATEST` / `WINDOW` unless upgraded or queried from a `160`/`170` context).
+- **`IS [NOT] DISTINCT FROM` vs. `= NULL` / `<> NULL`:** `WHERE Col IS DISTINCT FROM @Param` treats `NULL` as comparable like any normal value (even when `ANSI_NULLS` is `ON`), eliminating verbose `(Col <> @Param OR (Col IS NULL AND @Param IS NOT NULL) OR ...)` boilerplate while remaining sargable on indexed predicates.
+
+
