@@ -1,7 +1,7 @@
 # Database Opgave — Execution & SSMS Verification Report
 
 - **Student / Operator:** Gustav Fausing (`EXOPI-908\Gustav Fausing`)
-- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), December 2, 2026 (Part 13), December 4, 2026 (Part 14), & December 14, 2026 (Parts 15 & 16)
+- **Dates:** November 11, 2026 (Parts 1–4), November 13, 2026 (Parts 4A, 4B, & 5.1/5.2), November 23, 2026 (Parts 5.2, 6, 7 [Week 1], & 8), November 26, 2026 (Parts 9–12), December 2, 2026 (Part 13), December 4, 2026 (Part 14), December 14, 2026 (Parts 15 & 16), & December 16, 2026 (Parts 17–19)
 - **SQL Server Instance:** `EXOPI-908\EXO` (Named Instance `MSSQL$EXO`)
 - **SQL Server Version:** Microsoft SQL Server 2025 Enterprise Developer Edition (64-bit) — `17.0.5045.3` (`RTM-CU10-GDR` / `KB5129299`)
 - **Client Tool:** Microsoft SQL Server Management Studio (SSMS)
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning**, **`SQL.Challenges.LinkedServer` (`[SQLCHALLENGES_AZURE]` Linked Server PUSH, Azure PULL Permission Analysis & `SqlBulkCopy`)**, **`Database.Recap.Questions v1.0` Gap-Fill Theory & Labs (Schema-Only Clone, Instance Space Report, & SQL 2025 Ledger)**, and **Microsoft `sqlworkshops` (`aka.ms/sqlworkshops` — Query Store IQP & Modern T-SQL)** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`), the SQL Server Default Trace, Windows Firewall rules, and the SQL Server Error Log (`ERRORLOG`).
+All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.MISC.1`**, **`SQL.MISC.2`**, **`Corruption3`**, **`Corruption4`**, **`DatabaseMail.papercut.SMTP`**, **`DatabaseMail.Notification`** (`CheckDB`, `DatabaseDML`, `Alert_ProcessKilled`, `Alert_TempDB_RapidGrowth`, & `Alert_TempDB_Shrink`), **Steve Stedman Week 1 (`CorruptionChallenge1`)**, **System-Versioned Temporal Tables (`SalesLT.Product`)**, **`TempDB` Configuration & Resource Governance**, **IT-Revision 12-Month Restart Audit**, **`AdventureWorks2022` Space Monitoring**, **Live `sqlchallenges.de` Troubleshooting & Local `SQLChallenge1` Query Tuning**, **`SQL.Challenges.LinkedServer` (`[SQLCHALLENGES_AZURE]` Linked Server PUSH, Azure PULL Permission Analysis & `SqlBulkCopy`)**, **`Database.Recap.Questions v1.0` Gap-Fill Theory & Labs (Schema-Only Clone, Instance Space Report, & SQL 2025 Ledger)**, **Microsoft `sqlworkshops` (`aka.ms/sqlworkshops` — Query Store IQP & Modern T-SQL)**, **Automated Schema Documentation (`tbls v1.97.0` vs. Devart dbForge Documenter)**, and **`Database.Recap.Questions v1.1` (`TSQL Easy to Advanced` Info Only + 6 Engine/Query/Migration/Auditing Questions)** were executed in SSMS/PowerShell and verified directly against SQL Server's internal system catalogs, `msdb` backup/restore/Database Mail/Agent history, Extended Events, DMVs (`RING_BUFFER_EXCEPTION`, `dm_os_volume_stats`, `dm_exec_query_stats`, `dm_exec_cached_plans`, `dm_tcp_listener_states`), the SQL Server Default Trace, Windows Firewall rules, the generated schema documentation directory (`C:\Exo\Docs\AdventureWorksLT2022`), and the SQL Server Error Log (`ERRORLOG`).
 
 | Section | Step | Task Description | Status | Verification Source |
 | :--- | :--- | :--- | :--- | :--- |
@@ -54,6 +54,12 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 | **Part 15** | **15.6** | SQL Server 2025 Updatable Ledger (`LedgerDemoDB` / `dbo.AccountBalance`), cryptographic digest (`sp_verify_database_ledger`), & cleanup | Completed | `dbo.AccountBalance_Ledger` (`5` ops) + digest (`226` chars, verified block `0`) + `ERRORLOG` cleanup (`2026-12-14`) |
 | **Part 16** | **16.1–16.2** | `aka.ms/sqlworkshops` local assessment & `sql2022workshop` Module 03 (`IQP_Workshop_Lab`: Query Store + Memory Grant Feedback on compat `170`) | Completed | `ERRORLOG` (`COMPATIBILITY_LEVEL = 170`, `query_store = read_write`, `SINGLE_USER` drop, `2026-12-14`) |
 | **Part 16** | **16.3** | `sql2022workshop` Module 06 Modern T-SQL on `AdventureWorksLT2022` (`DATE_BUCKET`, `DATETRUNC`, `GREATEST`/`LEAST`, `IS DISTINCT FROM`, `STRING_SPLIT` ordinal, `GENERATE_SERIES`, named `WINDOW`) | Completed | `sys.dm_exec_query_stats` (`5` statements executed, `1, 5, 5, 5, 5` rows, `2026-12-14`) |
+| **Part 17** | **17.1–17.2** | Schema documentation via portable `tbls v1.97.0` (`AdventureWorksLT2022` Markdown + Mermaid ER) & missing-feature analysis vs. Devart dbForge Documenter | Completed | `C:\Exo\Docs\AdventureWorksLT2022` (`19` files, `45.6%` coverage, `2026-12-16`) |
+| **Part 18** | **Info Only** | `TSQL Easy to Advanced` links (`sql-easy.com` + Microsoft Learn) & local `CategoryStats` CTE + `DENSE_RANK()` query on `AdventureWorksLT2022` | Completed | `sys.dm_exec_query_stats` (`1` exec, `5` rows at `10:10:51`, `2026-12-16`) |
+| **Part 19** | **19.1–19.2** | `ORDER BY` alternatives (`SalesLT.vTestSortedProducts` view sort elimination) & `DISTINCT` vs. `GROUP BY` plan equivalence (`SET SHOWPLAN_TEXT ON`) | Completed | Default Trace (`10:10:58`) + `sys.dm_exec_cached_plans` + `LeftoverViews = 0` (`2026-12-16`) |
+| **Part 19** | **19.3–19.4** | SQL Server $\rightarrow$ PostgreSQL slowdown analysis & `MAXDOP = 1` DBA assessment against `.\EXO` (`8` CPUs, `1` NUMA node, `CTFP = 5`) | Completed | `sys.configurations` + `sys.dm_os_sys_info` + [README.md](./README.md) (`2026-12-16`) |
+| **Part 19** | **19.5** | `EXECUTE AS USER = 'TargetUser'` + `DROP TABLE dbo.DemoDropTable` (`ERRORLOG` vs. Default Trace `LoginName`/`SessionLoginName`) & cleanup | Completed | `ERRORLOG` (`0` drop entries; `ImpersonationTestDB` dropped `10:11:36.710`) + Default Trace (`2026-12-16`) |
+| **Part 19** | **19.6** | 4-byte `smalldatetime` + `UNION` row-loss trap (`NULL`s, implicit `DISTINCT`, `READ COMMITTED`, `23:59:30` rounding, `DATEFORMAT dmy`) | Completed | SSMS Session (`SPID 53`, `10:40:34`) + `.\EXO` live test (`ActualRowCount = 6`, `UnionQueryCount = 4`, `2026-12-16`) |
 
 ---
 
@@ -594,6 +600,68 @@ All tasks across **`SQL.BACKUP.RESTORE.1`**, **`SQL.BACKUP.RESTORE.2`**, **`SQL.
 
 ---
 
+### Part 17 (Automated Schema Documentation — `tbls v1.97.0` vs. Devart dbForge Documenter) (`2026-12-16`)
+- **Action Taken:**
+  1. **Step 17.1:** Installed portable `tbls v1.97.0` (`k1LoW/tbls`) into `C:\Exo\Tools\tbls\tbls.exe` (keeping binaries/docs outside the Git repo), discovered `.\EXO`'s active IPv4 T-SQL TCP port (`49536` via `sys.dm_tcp_listener_states` since `SQLBrowser` is disabled), and ran `tbls doc --er-format mermaid --force`, `tbls coverage`, and `tbls lint` against `AdventureWorksLT2022` into `C:\Exo\Docs\AdventureWorksLT2022`.
+  2. **Step 17.2:** Evaluated the generated Markdown/JSON documentation against Devart's dbForge Documenter AdventureWorks sample and recorded all missing features and `mssql` driver quirks in [README.md](./README.md).
+- **Verification Evidence (`C:\Exo\Docs\AdventureWorksLT2022` & `.\EXO`):**
+  ```text
+  Generated Files : 19 total (README.md, schema.json, 14 user table .md files, 3 view .md files)
+  Objects Covered : 17 tables/views, 5 stored procedures/functions, 2 triggers, Mermaid ER diagrams
+  Ext. Properties : 45.6% coverage (MS_Description extraction verified)
+  Observed Quirks : mssql://127.0.0.1:<port> required (sqlserver:// fails as invalid DSN);
+                    duplicate column entries emitted where index MS_Description exists (ProductID, SalesOrderID, ShipDate);
+                    broken URL-encoded view link in SalesLT.vProductModelCatalogDescription.md;
+                    empty base-table DDL defs and no SP/function T-SQL bodies.
+  ```
+
+---
+
+### Part 18 (`TSQL Easy to Advanced` — `Database.Recap.Questions v1.1` Info Only) (`2026-12-16`)
+- **Action Taken:**
+  - Documented Michael's *Info only* reference links (`sql-easy.com/lessons/` and Microsoft Learn `write-advanced-transact-sql-queries`) alongside the local `CategoryStats` CTE + `DENSE_RANK()` window-function query on `AdventureWorksLT2022` (non-overlapping with Step 16.3).
+- **Verification Evidence (`EXOPI-908\EXO`):**
+  ```text
+  [sys.dm_exec_query_stats — 2026-12-16 10:10:51.060]
+  Query : WITH CategoryStats AS (... DENSE_RANK() OVER (PARTITION BY pc.ProductCategoryID ORDER BY p.ListPrice DESC) ...)
+  Result: execution_count = 1 | last_rows = 5
+  ```
+
+---
+
+### Part 19 (`Database.Recap.Questions v1.1` — Query Semantics, Engine Internals, Migration & Auditing) (`2026-12-16`)
+- **Action Taken:**
+  1. **Step 19.1 (`ORDER BY` Alternative):** Tested `SalesLT.vTestSortedProducts` (`TOP (100) PERCENT ... ORDER BY ListPrice DESC`) on `AdventureWorksLT2022` with `SET SHOWPLAN_TEXT ON`, proving SQL Server eliminates the sort and scans the clustered index in key order; dropped the test view cleanly.
+  2. **Step 19.2 (`DISTINCT` vs. `GROUP BY`):** Verified via `SET SHOWPLAN_TEXT ON` on `SalesLT.Product (Color)` that both compile to the exact same `Sort(DISTINCT ORDER BY:([AdventureWorksLT2022].[SalesLT].[Product].[Color] ASC))` operator.
+  3. **Step 19.3 & Step 19.4 (PostgreSQL Slowdown & `MAXDOP = 1`):** Documented SQL Server $\rightarrow$ PostgreSQL migration bottlenecks (`ANALYZE`, heap tables, MVCC/`autovacuum`, `PgBouncer`, default memory, collations/UDFs/plan cache) and audited `.\EXO`'s live parallelism settings via `sys.configurations` and `sys.dm_os_sys_info`.
+  4. **Step 19.5 (`EXECUTE AS USER = 'TargetUser'` + `DROP` Audit):** Created `ImpersonationTestDB` and `TargetUser` (`WITHOUT LOGIN`), dropped `dbo.DemoDropTable` under `EXECUTE AS USER = 'TargetUser'`, checked `xp_readerrorlog` vs. Default Trace (`sys.fn_trace_gettable`), and dropped `ImpersonationTestDB`. (Cross-referenced Step 6.3's `EXECUTE AS LOGIN = N'John'` coverage.)
+  5. **Step 19.6 (`smalldatetime` + `UNION` Trap):** Analyzed and expanded all four failure/edge-case mechanisms (`NULL` three-valued logic, implicit `UNION` deduplication, `READ COMMITTED` dual-scan concurrency anomaly, `smalldatetime` `:30`s upward rounding + midnight `00:00` time-of-day + `DATEFORMAT dmy` behavior) and executed the reproducible verification script on `.\EXO`.
+- **Verification Evidence (`EXOPI-908\EXO`):**
+  ```text
+  [Step 19.1 & Step 19.2 — Plans & Cleanup]
+  Step 19.1 Trace  : SalesLT.vTestSortedProducts created and dropped at 10:10:58; LeftoverViews = 0
+  Step 19.1 Plan   : Clustered Index Scan(OBJECT:([AdventureWorksLT2022].[SalesLT].[Product].[PK_Product_ProductID])) (no Sort)
+  Step 19.2 Plans  : sys.dm_exec_cached_plans shows SET SHOWPLAN_TEXT ON queries executed (usecounts = 2 / 1)
+
+  [Step 19.4 — Live Instance Parallelism Config]
+  sys.configurations : max degree of parallelism = 1 | cost threshold for parallelism = 5
+  sys.dm_os_sys_info : cpu_count = 8 | numa_node_count = 1
+
+  [Step 19.5 — ImpersonationTestDB (ERRORLOG, Default Trace & Cleanup)]
+  ERRORLOG         : StartTime 10:11:35.250–10:11:36.710 (create + SINGLE_USER drop); 0 rows for DemoDropTable / TargetUser
+  Default Trace    : DemoDropTable dropped at 10:11:35 -> LoginName = S-1-9-3-... (TargetUser) | SessionLoginName = EXOPI-908\Gustav Fausing
+  Cleanup State    : ImpersonationTestDB absent from sys.databases (12 ONLINE databases remain)
+
+  [Step 19.6 — 4-Byte smalldatetime + UNION Verification (.\EXO & SSMS SPID 53 at 10:40:34)]
+  Counts           : ActualRowCount = 6 | UnionQueryCount = 4 (NULL Order 4 dropped + duplicate Order 1 collapsed)
+  SET ANSI_NULLS   : AnsiNullsOffCount = 5 (NULL Order 4 still dropped when compared to date literal)
+  Rounding (:30s)  : Order 5 ('2026-11-01 23:59:30') stored/returned as 2026-11-02 00:00:00
+  DATEFORMAT dmy   : UnseparatedISO = 2026-11-02 00:00:00 | HyphenatedDMY_Trap = 2026-02-11 00:00:00
+  Cleanup State    : tempdb..#orders = NULL | LeftoverUserTablesInMaster = 0
+  ```
+
+---
+
 ## Complete Backup & Restore Catalog (`msdb`)
 
 ### All Backups Recorded in `msdb.dbo.backupset` (`2026-11-11`)
@@ -843,3 +911,11 @@ Below is an honest record of every operator mistake, environment error, and inte
 ### 2. SSMS Post-Cleanup Design-Time Warnings for Dropped `LedgerDemoDB` (`2026-12-14`)
 - **What Happened:** Running all 5 steps of Step 15.6 in sequence (creating `LedgerDemoDB`, running Ledger transactions/digest verification, and dropping `LedgerDemoDB` in step 5) caused SSMS's IntelliSense **Error List** to report `Could not locate entry in sysdatabases for database 'LedgerDemoDB'` and `Invalid object name 'dbo.AccountBalance_Ledger'` after the drop completed.
 - **Resolution:** Verified in `ERRORLOG` (`10:47:14`, `10:54:35`, `10:56:32`) and via live inspection of `dbo.AccountBalance_Ledger` and `sp_verify_database_ledger` prior to final cleanup that the Ledger table, audit trail, cryptographic digest (`226` chars, verified block `0`), and `SINGLE_USER` database drop all executed cleanly.
+
+---
+
+## Troubleshooting Log (`2026-12-16`)
+
+### 1. Step 17.1 PowerShell Download Script Executed in SSMS Query Window (`2026-12-16`)
+- **What Happened:** Pasting the `Step 17.1` PowerShell script (`Invoke-WebRequest`, `$dsn`, `& $tbls ...`) into an SSMS T-SQL query window failed with `Msg 102, Level 15, State 1, Line 1` (`Incorrect syntax near 'Download'`) and `Msg 105, Level 15, State 1, Line 11` (`Unclosed quotation mark after the character string ...`). (Not leftover artifacts from earlier steps.)
+- **Resolution:** Ran the script in Windows PowerShell instead (confirming `19` generated documentation files in `C:\Exo\Docs\AdventureWorksLT2022`), and added an explicit **Important** PowerShell-only execution warning to `Step 17.1` in [README.md](./README.md).

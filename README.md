@@ -5111,4 +5111,380 @@ GO
 - **Compatibility Level Requirement:** `GREATEST`, `LEAST`, `DATE_BUCKET`, `GENERATE_SERIES`, `IS DISTINCT FROM`, `STRING_SPLIT(..., 1)` ordinal, and named `WINDOW` clauses require database compatibility level **`160` or higher** (`AdventureWorksLT2022` and `AdventureWorks2022` already run at `160` on `.\EXO`; older restored DBs like `ERP_Demo` at `140` or `Corruption3` at `100` will reject `GENERATE_SERIES` / `GREATEST` / `WINDOW` unless upgraded or queried from a `160`/`170` context).
 - **`IS [NOT] DISTINCT FROM` vs. `= NULL` / `<> NULL`:** `WHERE Col IS DISTINCT FROM @Param` treats `NULL` as comparable like any normal value (even when `ANSI_NULLS` is `ON`), eliminating verbose `(Col <> @Param OR (Col IS NULL AND @Param IS NOT NULL) OR ...)` boilerplate while remaining sargable on indexed predicates.
 
+---
+
+## Part 17: Automated Schema Documentation (`tbls` vs. Devart dbForge Documenter)
+
+**Task:** Find and test a free tool that documents the structures of your user database schemas, and list features missing in that tool compared to commercial inspiration ([Devart dbForge Documenter for SQL Server sample](https://www.devart.com/samples/documenter-for-sql-server/aw/main.html)).
+
+### Step 17.1 — Find & Test a Free Schema Documentation Tool (`tbls`)
+
+Among free/open-source SQL Server schema documenters (**`tbls`** for Git-native Markdown + Mermaid ER diagrams, **`SchemaSpy`** for a standalone Java HTML portal + Graphviz/Viz.js diagrams, and **SSMS Database Diagrams** for basic visual FK diagrams), **`tbls`** (`k1LoW/tbls`, MIT license) is ideal here because it runs as a **single portable Windows executable** with **zero Java/Graphviz installation** and integrates cleanly into a GitHub repository.
+
+#### How to Do It (Tested on `.\EXO` / `AdventureWorksLT2022`)
+Because the local named instance `.\EXO` currently has the **SQL Server Browser service (`SQLBrowser`) disabled**, Go drivers (`go-mssqldb`) cannot resolve `.\EXO` dynamically by instance name alone—they connect directly to the instance's active TCP port (read from `sys.dm_tcp_listener_states`), using the `mssql://` DSN scheme:
+
+> **Important:** Run this script in **Windows PowerShell / Terminal** (NOT in an SSMS T-SQL query window, which will fail with `Msg 102` / `Msg 105` syntax errors).
+
+```powershell
+# 1. Download portable tbls v1.97.0 into C:\Exo\Tools\tbls (outside the Git repo so binaries stay untracked)
+$toolDir = "C:\Exo\Tools\tbls"
+$docDir  = "C:\Exo\Docs\AdventureWorksLT2022"
+New-Item -ItemType Directory -Force -Path $toolDir, $docDir | Out-Null
+
+$zip = Join-Path $toolDir "tbls.zip"
+Invoke-WebRequest -Uri "https://github.com/k1LoW/tbls/releases/download/v1.97.0/tbls_v1.97.0_windows_amd64.zip" -OutFile $zip
+Expand-Archive -Path $zip -DestinationPath $toolDir -Force
+
+# 2. Discover .\EXO's active IPv4 T-SQL TCP port (e.g. 49536)
+$port = (sqlcmd -S ".\EXO" -E -C -h -1 -W -Q "SET NOCOUNT ON; SELECT TOP 1 port FROM sys.dm_tcp_listener_states WHERE is_ipv4 = 1 AND type_desc = 'TSQL';").Trim()
+$dsn  = "mssql://127.0.0.1:${port}/AdventureWorksLT2022?trusted_connection=yes&TrustServerCertificate=true"
+
+# 3. Generate Markdown + Mermaid ER diagrams + schema.json, then inspect documentation coverage & lint rules
+$tbls = Join-Path $toolDir "tbls.exe"
+& $tbls doc $dsn $docDir --er-format mermaid --force
+& $tbls coverage $dsn
+& $tbls lint $dsn
+```
+
+#### What It Achieves (Observed Output on `AdventureWorksLT2022`)
+- Generated **`19` files** (`README.md`, `schema.json`, `14` user table `.md` files, and `3` view `.md` files) documenting all `17` tables/views, `5` stored procedures/functions (`dbo.ufnGetAllCategories`, `dbo.ufnGetCustomerInformation`, `dbo.ufnGetSalesOrderStatusText`, `dbo.uspLogError`, `dbo.uspPrintError`), and `2` triggers (`SalesLT.SalesOrderHeader` $\rightarrow$ `uSalesOrderHeader`).
+- Automatically extracted **`MS_Description` extended properties** into table/column comments, generated **Mermaid `erDiagram` blocks**, extracted full **View SQL definitions** (`<details>Table Definition</details>`) and **Trigger T-SQL bodies**, and computed **`45.6%` extended-property documentation coverage** (`100%` on `BuildVersion`, `84.6%` on `ErrorLog`, down to `0%` on `SalesLT.ProductHistory` and `SalesLT.TableA`).
+- Supports `tbls diff` and `tbls lint` in CI/CD pipelines to detect undocumented columns or schema drift.
+
+---
+
+### Step 17.2 — Features Missing in `tbls` Compared to Devart dbForge Documenter
+
+Comparing our live `tbls v1.97.0` output on `AdventureWorksLT2022` against Devart's [dbForge Documenter AdventureWorks sample](https://www.devart.com/samples/documenter-for-sql-server/aw/main.html), the following capabilities are missing (or broken) in `tbls`:
+
+| Category | Devart dbForge Documenter (Inspiration) | Missing / Limited in Free `tbls v1.97.0` |
+| :--- | :--- | :--- |
+| **Stored Procedure & Function Docs** | Dedicated pages with full parameter details, **complete T-SQL `CREATE PROCEDURE` / `CREATE FUNCTION` DDL scripts**, and dependency links. | Only lists name, type, return type, and arguments in a summary table on `README.md`—**no individual `.md` pages and no T-SQL source code** for SPs or functions. |
+| **Table `CREATE TABLE` DDL Scripts** | Displays a full, syntax-highlighted `CREATE TABLE` DDL script block for every table. | Extracts SQL `def` for **views** and **triggers**, but **`def` is empty for base tables** (no `CREATE TABLE` DDL output). |
+| **Output Formats & Search UI** | Exports a **self-contained interactive HTML website** with collapsible tree navigation, instant client-side search, **PDF**, and **Markdown**. | Outputs **Markdown / JSON / YAML** (+ SVG/PNG ER images) only—**no standalone searchable HTML portal and no PDF export** without adding MkDocs/Hugo + a browser PDF exporter. |
+| **Inter-Object Dependency Tracking** | Full **Depends On** and **Used By** cross-reference maps across tables, views, SPs, functions, triggers, and UDTs. | Only documents **FK parent/child table links** and basic `Referenced Tables` on views (which even emitted a broken URL-encoded link `[[SalesLT].[ProductModel]](%5BSalesLT%5D.%5BProductModel%5D.md)` in `SalesLT.vProductModelCatalogDescription.md`). |
+| **Security, UDTs, Schemas & Storage Metrics** | Documents **Users, Database Roles, Schemas, User-Defined Data Types (`Name`, `Phone`, `Flag`), Server/DB Properties, Filegroups**, and **table row counts / data & index space (KB/MB)**. | Completely omits **security principals, permissions, database properties, file sizing, and table row/space statistics**. |
+| **GUI Add-in & Extended Property Editor** | Integrates directly into **SSMS**, includes styling templates, AI description generation, and lets you **edit `MS_Description` extended properties inline**. | Pure CLI tool—**read-only** against DB metadata and **no SSMS GUI**; writing `MS_Description` requires manual `sp_addextendedproperty` scripts. |
+| **Observed `mssql` Driver Quirks (Bug)** | Clean one-row-per-column documentation with index details kept strictly in the Indexes section. | On SQL Server (`tbls v1.97.0`), columns that have index-level `MS_Description` entries appear **twice** in the Columns table and Mermaid diagram (e.g., `ProductID` duplicated in `SalesLT.Product.md`; `SalesOrderID` and `ShipDate` duplicated in `SalesLT.SalesOrderHeader.md`). |
+| **Named Instance / DSN Ergonomics** | Native Windows Auth + named instance picker (`.\EXO`) out of the box. | Rejects `sqlserver://...` in `dburl` (`invalid DSN`), and fails to resolve `.\EXO` when `SQLBrowser` is disabled—requiring manual `mssql://127.0.0.1:<port>/...` lookups. |
+
+---
+
+## Part 18: `TSQL Easy to Advanced` — Reference Resources (`Database.Recap.Questions v1.1` Info Only)
+
+> **Status:** Marked **Info only** by Michael (*"Included in Database.Recap.Questions v1.1"*). No mandatory deliverable is required for these links—use them as structured self-study/interview prep alongside our earlier local labs.
+
+| Resource | Level | Focus & Recommended Use |
+| :--- | :--- | :--- |
+| **[SQL Easy — Interactive Online GUI](https://www.sql-easy.com/lessons/)** | **Beginner / Fundamentals** | Browser-based open-source interactive lessons covering `SELECT`, `WHERE`, `JOIN`, sorting, and basic aggregates—great for quick syntax warm-ups with zero setup. |
+| **[Microsoft Learn — Write Advanced Transact-SQL Queries](https://learn.microsoft.com/en-us/training/paths/write-advanced-transact-sql-queries/)** | **Intermediate $\rightarrow$ Advanced** | Official Microsoft T-SQL modules covering subqueries, **`CROSS`/`OUTER APPLY`**, **CTEs**, **Window Functions** (`OVER`, `RANK`, `DENSE_RANK`, running totals), **`PIVOT` / `UNPIVOT` / `GROUPING SETS`**, error handling (`TRY...CATCH`, `THROW`), and dynamic SQL. |
+
+### Practice Locally on `AdventureWorksLT2022` (Verified on `.\EXO`)
+Rather than sticking only to toy browser tables, you can run Microsoft Learn's CTE + Window Function patterns directly against your local `AdventureWorksLT2022` database (building on the SQL Server 2022/2025 T-SQL enhancements already tested in **Step 16.3**):
+
+```sql
+USE [AdventureWorksLT2022];
+GO
+
+-- Example from the Advanced T-SQL path: CTE + DENSE_RANK() window function to find top-priced product(s) per category
+WITH CategoryStats AS (
+    SELECT
+        pc.Name AS CategoryName,
+        p.ProductID,
+        p.Name  AS ProductName,
+        p.ListPrice,
+        DENSE_RANK() OVER (PARTITION BY pc.ProductCategoryID ORDER BY p.ListPrice DESC) AS PriceRank
+    FROM SalesLT.Product p
+    JOIN SalesLT.ProductCategory pc ON p.ProductCategoryID = pc.ProductCategoryID
+)
+SELECT TOP (5) CategoryName, ProductName, ListPrice, PriceRank
+FROM CategoryStats
+WHERE PriceRank = 1
+ORDER BY ListPrice DESC;
+GO
+```
+
+---
+
+## Part 19: `Database.Recap.Questions v1.1` — Query Semantics, Engine Internals, Migration & Auditing
+
+This section answers the six new architecture, optimizer, and T-SQL edge-case questions ahead of `Database.Recap.Questions v1.1`—each verified against **`.\EXO` (SQL Server 2025)**.
+
+---
+
+### Step 19.1 — Is There an Alternative to `ORDER BY` When Data Must Be Sorted?
+
+**Question:** *"Do you have an alternative to use `ORDER BY` in a database query if the data must be sorted?"*
+
+**Short Answer:** **Inside SQL Server, NO.** Without a top-level `ORDER BY` clause on the outer query, **result order is never guaranteed**—and SQL Server offers no query hint or setting that replaces it.
+
+#### Why "Clever Workarounds" Fail in SQL Server
+1. **Clustered Indexes do NOT guarantee output order:** SQL Server can legally scan a clustered index in **allocation order (IAM / physical page order)** instead of key order whenever `NOLOCK` is used, when **Advanced Scanning ("merry-go-round" scan)** piggybacks on another query's scan, when a **parallel scan (`CXPACKET`)** interleaves rows from multiple CPU threads, or when the optimizer picks a **nonclustered covering index** or **Hash Join / Hash Aggregate**.
+2. **`TOP (100) PERCENT ... ORDER BY` inside a View / CTE / Derived Table is ignored:** A classic SQL Server myth is putting `ORDER BY` inside a view via `TOP (100) PERCENT`. As verified live on `.\EXO` (`AdventureWorksLT2022`), SQL Server's optimizer strips the sort completely unless there is a top-level `ORDER BY` on the outer `SELECT`:
+
+```sql
+USE [AdventureWorksLT2022];
+GO
+CREATE OR ALTER VIEW SalesLT.vTestSortedProducts AS
+SELECT TOP (100) PERCENT ProductID, Name, ListPrice
+FROM SalesLT.Product
+ORDER BY ListPrice DESC;
+GO
+
+SET SHOWPLAN_TEXT ON;
+GO
+SELECT ProductID, Name, ListPrice FROM SalesLT.vTestSortedProducts;
+-- Observed execution plan on .\EXO:
+-- |--Clustered Index Scan(OBJECT:([AdventureWorksLT2022].[SalesLT].[Product].[PK_Product_ProductID]))
+-- Notice: NO Sort operator at all! Rows return in ProductID order, NOT ListPrice DESC!
+GO
+SET SHOWPLAN_TEXT OFF;
+GO
+DROP VIEW SalesLT.vTestSortedProducts;
+GO
+```
+
+#### The Only Real Alternative (Outside the Query)
+- **Sort in the Application / Presentation Tier** (e.g., C# LINQ `.OrderBy()`, Power BI / SSRS sorting, frontend grid sorting). Moving sorting out of SQL Server reduces database CPU and avoids expensive **`Sort` Memory Grants** on OLTP servers—assuming the client already fetches the full unpaginated result set (for server-side **pagination** like `OFFSET ... FETCH`, SQL Server **`ORDER BY` is mandatory**).
+
+---
+
+### Step 19.2 — `DISTINCT` vs. `GROUP BY` to Remove Duplicates
+
+**Question:** *"Do you prefer to use `DISTINCT` or `GROUP BY` to remove duplicates from the query result set? Please explain your answer."*
+
+#### How SQL Server Executes Them (Verified Live on `.\EXO`)
+When no aggregate functions (`COUNT`, `SUM`, `MAX`, etc.) are involved, **`DISTINCT` and `GROUP BY` are semantically identical and compile to the exact same execution plan** (`Sort (DISTINCT)` or `Hash Match (Aggregate)` / `Stream Aggregate`). Neither has an inherent speed advantage:
+
+```sql
+USE [AdventureWorksLT2022];
+GO
+SET SHOWPLAN_TEXT ON;
+GO
+SELECT DISTINCT Color FROM SalesLT.Product;
+-- Plan: |--Sort(DISTINCT ORDER BY:([AdventureWorksLT2022].[SalesLT].[Product].[Color] ASC))
+GO
+SELECT Color FROM SalesLT.Product GROUP BY Color;
+-- Plan: |--Sort(DISTINCT ORDER BY:([AdventureWorksLT2022].[SalesLT].[Product].[Color] ASC))
+GO
+SET SHOWPLAN_TEXT OFF;
+GO
+```
+
+#### Preference & Reasoning
+- **Prefer `DISTINCT`** when your **only goal is deduplicating result rows** (`SELECT DISTINCT Color ...`). It communicates **clear developer intent** to anyone reading the query, whereas `GROUP BY` without any aggregate makes reviewers look twice thinking an aggregate was forgotten.
+- **Prefer `GROUP BY`** when you need **aggregates** (`COUNT(*)`, `SUM(...)`, `MIN`/`MAX`), `HAVING` filters, or `GROUPING SETS` / `ROLLUP` / `CUBE`.
+- **Important Anti-Pattern Watchout:** Never use either `DISTINCT` or `GROUP BY` as a lazy Band-Aid to hide duplicate rows caused by a **missing `JOIN` predicate** (a many-to-many join explosion). In that case, fix the join or rewrite with **`EXISTS`** / a semi-join so the engine avoids scanning and sorting multiplied rows in the first place!
+
+---
+
+### Step 19.3 — Migrating MS SQL Server $\rightarrow$ PostgreSQL: Why Every Query Runs Slow
+
+**Question:** *"You have migrated a database from MS SQL Server to PostgreSQL to save license costs. Now every query seems to run slow. List some reasons why?"*
+
+1. **Stale / Missing Optimizer Statistics (`ANALYZE` not run):** After bulk-loading migrated tables into PostgreSQL, `pg_statistic` histograms are often empty or outdated until `ANALYZE` runs—causing the planner to fall back to poor row estimates and **Sequential Scans** instead of **Index Scans**.
+2. **No Automatic Clustered Indexes (Heap Tables Only):** In SQL Server, Primary Keys default to **Clustered Indexes** (physically ordered B-trees, fast range scans with zero key lookups). Every PostgreSQL table is an **unordered heap** (`CLUSTER` is a one-time manual reorder, not maintained on writes), so primary-key range scans and missing **covering indexes (`INCLUDE`)** degrade into random heap I/O.
+3. **MVCC Dead-Tuple Bloat & `autovacuum` Tuning:** SQL Server modifies rows in place (using `tempdb` version store only when needed), whereas PostgreSQL's MVCC writes a **new row version (tuple)** on every `UPDATE` and leaves dead tuples behind on `UPDATE`/`DELETE`. Default `autovacuum` thresholds are often too lazy for heavy OLTP tables, causing massive table/index bloat and disabling **Index-Only Scans** (which require pages to be marked all-visible in the Visibility Map by `VACUUM`).
+4. **No Built-In Connection Pooling (Process-per-Connection Overhead):** SQL Server multiplexes connections onto lightweight worker threads inside one process. PostgreSQL forks a **separate OS backend process per connection**—an application migrated with hundreds of idle/active connections and no **`PgBouncer`** wastes huge amounts of RAM and CPU on context switching.
+5. **Conservative Out-of-the-Box Memory Settings:** SQL Server dynamically claims memory up to `max server memory`. Fresh PostgreSQL installs default to tiny limits (e.g., `shared_buffers = 128MB`, `work_mem = 4MB`), causing sorts and hash joins to spill constantly to disk (`temp_files`).
+6. **Direct T-SQL $\rightarrow$ PL/pgSQL Porting Traps & Plan Caching Differences:**
+   - **Case-insensitive collations:** SQL Server defaults to case-insensitive (`CI`); naive migrations wrap columns in `LOWER(col) = ...`, which **breaks standard B-tree indexes** unless rewritten with expression indexes, `citext`, or deterministic CI ICU collations.
+   - **UDFs & `#temp` tables:** Converted SQL Server scalar/table functions may lack `IMMUTABLE` / `STABLE` volatility markers (preventing index usage or inlining), and heavy `#temp` table logic in procedures behaves very differently in PL/pgSQL.
+   - **Unparameterized queries / Plan Cache behavior:** SQL Server aggressively caches query plans; PostgreSQL re-plans non-prepared statements every execution and handles prepared statement custom-vs-generic plan switching (`plan_cache_mode`) differently.
+
+---
+
+### Step 19.4 — DBA Scenario: `MAXDOP = 1` with Zero Complaints — Keep or Increase?
+
+**Question:** *"You are the DBA and on the first day on the job you notice that all SQL Server queries run serially (single CPU thread). The previous DBA has intentionally set `max degree of parallelism` (`MAXDOP`) to `1`. There are no user or developer complaints related to server performance. Would you leave `MAXDOP` at `1` or increase `MAXDOP`?"*
+
+> **Relevance to `.\EXO`:** Checking your local instance right now confirms `.\EXO` itself currently runs with **`max degree of parallelism = 1`**, **`cost threshold for parallelism = 5`**, and **`8` logical CPUs across `1` NUMA node**!
+
+#### Short Answer: **Do NOT blindly change it on Day 1—investigate first, then tune deliberately rather than leaving `1` by guesswork.**
+
+| Why the Previous DBA May Have Set `MAXDOP = 1` (Reasons to Pause) | Why Leaving `MAXDOP = 1` Forever Can Hurt |
+| :--- | :--- |
+| **Vendor Mandate:** Some third-party apps explicitly require `MAXDOP = 1` at the instance level (famously **Microsoft SharePoint Server**, plus certain legacy ERP/billing platforms). | **Wasted CPU Cores & SQL Licensing:** On an 8-core (or 64-core) server, heavy analytical/reporting queries, batch ETL, `DBCC CHECKDB`, backups/compressions, and large **Index Rebuilds** are forced onto a single thread—stretching maintenance windows dramatically. |
+| **High-Concurrency Micro-OLTP Workload:** Thousands of tiny sub-10ms queries running concurrently can suffer thread-pool exhaustion or severe `CXPACKET` / `CXCONSUMER` contention if cheap queries go parallel. | **Silent / Creeping Degradation:** "No complaints today" often just means users accepted slow overnight reports or nobody has run a major index rebuild during peak growth yet. |
+| **Un-tuned `cost threshold for parallelism` (Default `5`):** The previous DBA may have hit CPU saturation caused by SQL Server's obsolete default threshold of `5`, and used `MAXDOP = 1` as an emergency brake. | **Database-Level Control Exists Since SQL 2016+:** Even if OLTP stays serial, individual databases or queries can use `MAXDOP` selectively instead of handicapping the whole instance. |
+
+#### Professional DBA Playbook (What You Should Actually Do)
+1. **Audit & Ask Before Touching Prod:** Check runbooks, vendor requirements, Query Store (`sys.query_store_runtime_stats`), wait stats (`CXPACKET`/`SOS_SCHEDULER_YIELD`/`THREADPOOL`), and hardware topology (`sys.dm_os_sys_info` $\rightarrow$ CPU count & NUMA nodes).
+2. **If a Vendor Mandates `MAXDOP = 1` (or Benchmarks Prove OLTP Latency Worsens):** **Leave `MAXDOP = 1`** on that instance/database, and use **`OPTION (MAXDOP 4)` / `MAXDOP = 8`** specifically on maintenance jobs (`ALTER INDEX ... REBUILD WITH (MAXDOP = 4)`).
+3. **If No Vendor Restriction Exists:** Test in **QA/Staging first** (or use **SQL Server 2022–2025 DOP Feedback** / Database Scoped Configuration):
+   - **Raise `cost threshold for parallelism` from `5` to ~`50`** so small OLTP queries *still run serially* on 1 thread!
+   - **Raise `MAXDOP` according to Microsoft's NUMA guideline** (on single-NUMA `8`-CPU systems like `.\EXO`, set `MAXDOP = 8` or `4`; on larger multi-NUMA servers, `<= 8` and `<= cores per NUMA node`) while monitoring CPU and Query Store regressions.
+
+---
+
+### Step 19.5 — `EXECUTE AS USER = 'TargetUser'` + `DROP` Object: What Is Logged in `ERRORLOG`?
+
+**Question:** *"As a system administrator you can impersonate a database user, e.g. `EXECUTE AS USER = 'TargetUser';`. If you delete a database object after impersonation, what is saved in the SQL Server `ERRORLOG`? Your credentials? Or the `TargetUser` credentials?"*
+
+> **Builds on Earlier Work:** Default Trace impersonation tracking (`LoginName` vs. `SessionLoginName` / `ORIGINAL_LOGIN()`) was already proven in [**Step 6.3 (`EXECUTE AS LOGIN = N'John'`)**](#step-63--test-databasedml-using-identity-impersonation-john) and **Part 11**. What is **new** here is verifying that (1) **`ERRORLOG` records neither account** for normal `DROP` events, and (2) database-level `EXECUTE AS USER = 'TargetUser'` (`WITHOUT LOGIN`) logs a synthetic `S-1-9-3-...` SID in `LoginName` while `SessionLoginName` still exposes your real login.
+
+**Short Answer (Trick Question!): Neither is saved in `ERRORLOG` by default!**
+Deleting a regular user database object (`DROP TABLE`, `DROP VIEW`, `DROP PROCEDURE`) is **NOT written to the SQL Server `ERRORLOG` at all** by default (unlike failed logins, server startup, `CHECKDB`, or explicit `RAISERROR ... WITH LOG`).
+
+#### Where SQL Server *Does* Record It (Verified Live on `.\EXO`)
+When we impersonated `TargetUser` and dropped `dbo.DemoDropTable` on `.\EXO`, we checked both `xp_readerrorlog` and SQL Server's **Default Trace** (`sys.fn_trace_gettable`):
+- **`ERRORLOG` (`xp_readerrorlog`):** **`0` rows** for `DemoDropTable` and `TargetUser`.
+- **Default Trace (`Object:Deleted` event) & SQL Server Audit (`SCHEMA_OBJECT_CHANGE_GROUP`):** SQL Server records **BOTH** identities so a sysadmin **cannot hide behind `EXECUTE AS`**:
+  - **`LoginName` / `server_principal_name`:** Records the **impersonated context** (`TargetUser`—or when `TargetUser` is `WITHOUT LOGIN`, its synthetic SID `S-1-9-3-...`, matching `SUSER_SNAME()` / `SYSTEM_USER`).
+  - **`SessionLoginName` / `session_server_principal_name`:** Records **YOUR true original login** (`EXOPI-908\Gustav Fausing`, matching `ORIGINAL_LOGIN()`)!
+- *(If a custom DDL Trigger or audit procedure writes to `ERRORLOG` manually using `RAISERROR ... WITH LOG`, `SUSER_SNAME()` / `USER_NAME()` returns **`TargetUser`**, whereas `ORIGINAL_LOGIN()` always reveals **your true login**!)*
+
+#### Reproducible Verification Script (Safe Self-Cleaning Test on `.\EXO`)
+```sql
+USE [master];
+GO
+IF DB_ID(N'ImpersonationTestDB') IS NOT NULL
+BEGIN
+    ALTER DATABASE [ImpersonationTestDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [ImpersonationTestDB];
+END
+CREATE DATABASE [ImpersonationTestDB];
+GO
+
+USE [ImpersonationTestDB];
+CREATE USER [TargetUser] WITHOUT LOGIN;
+CREATE TABLE dbo.DemoDropTable (ID INT PRIMARY KEY);
+GRANT ALTER ON SCHEMA::dbo TO [TargetUser];
+
+EXECUTE AS USER = 'TargetUser';
+-- Inside impersonation: ORIGINAL_LOGIN() keeps your real login; USER_NAME() / SUSER_SNAME() switch
+SELECT
+    ORIGINAL_LOGIN() AS TrueCaller_OriginalLogin,
+    SUSER_SNAME()    AS Impersonated_SuserSname,
+    USER_NAME()      AS Impersonated_DbUser;
+DROP TABLE dbo.DemoDropTable;
+REVERT;
+
+WAITFOR DELAY '00:00:01';
+
+-- 1. Check ERRORLOG -> 0 rows!
+EXEC master.dbo.xp_readerrorlog 0, 1, N'DemoDropTable';
+
+-- 2. Check Default Trace -> captures BOTH impersonated LoginName (S-1-9-3-...) AND true SessionLoginName!
+DECLARE @tracePath NVARCHAR(260);
+SELECT @tracePath = REVERSE(SUBSTRING(REVERSE(path), CHARINDEX('\', REVERSE(path)), 260)) + N'log.trc'
+FROM sys.traces WHERE is_default = 1;
+
+SELECT TOP (5)
+    t.StartTime,
+    e.name AS EventName,
+    t.ObjectName,
+    t.LoginName        AS ImpersonatedPrincipal,
+    t.SessionLoginName AS TrueOriginalLogin
+FROM sys.fn_trace_gettable(@tracePath, DEFAULT) t
+JOIN sys.trace_events e ON t.EventClass = e.trace_event_id
+WHERE t.DatabaseName = N'ImpersonationTestDB'
+  AND t.ObjectName   = N'DemoDropTable'
+ORDER BY t.StartTime DESC;
+GO
+
+USE [master];
+ALTER DATABASE [ImpersonationTestDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+DROP DATABASE [ImpersonationTestDB];
+GO
+```
+
+---
+
+### Step 19.6 — 4-Byte `smalldatetime` + `UNION` Query Trap: Does It Return All Orders?
+
+**Question:** *"`shipping_date` is defined as a 4-byte `smalldatetime` data type. Can you be certain that the `UNION` query below returns all orders?"*
+
+```sql
+SELECT order_id, shipping_date FROM dbo.orders WHERE shipping_date = '20261102'
+UNION
+SELECT order_id, shipping_date FROM dbo.orders WHERE shipping_date <> '20261102';
+```
+
+**Short Answer:** **No—you CANNOT be certain!** Without knowing the table's constraints (`shipping_date NOT NULL` and a `PRIMARY KEY`/`UNIQUE` constraint on `(order_id, shipping_date)`) **and** the transaction isolation level, this query can silently **drop or miss rows** for **three distinct relational/engine reasons**, alongside a **fourth `smalldatetime` precision/time-of-day trap**:
+
+#### 1. `NULL` Values in `shipping_date` Vanish (Three-Valued Logic: `UNKNOWN`)
+- Unshipped/pending orders commonly have `shipping_date IS NULL`.
+- In SQL's three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`):
+  - `NULL = '20261102'` evaluates to **`UNKNOWN`**
+  - `NULL <> '20261102'` also evaluates to **`UNKNOWN`**
+- `WHERE` only retains rows where the predicate evaluates to **`TRUE`**, so **every `NULL` row is silently dropped from both branches**.
+- *(Note: Even `SET ANSI_NULLS OFF` only changes comparisons to the literal `NULL` keyword—with a date value `'20261102'`, `NULL <> '20261102'` still drops `NULL` rows, verified below on `.\EXO`.)*
+
+#### 2. `UNION` (Without `ALL`) Collapses Duplicate Rows
+- `UNION` performs an implicit `DISTINCT` (via `Sort` or `Hash Aggregate`) across the combined output `(order_id, shipping_date)`.
+- If `dbo.orders` has **no `PRIMARY KEY` or `UNIQUE` constraint** preventing duplicate `(order_id, shipping_date)` pairs (e.g., an unkeyed staging table or multi-line order table without `order_line_id`), **`UNION` silently removes valid duplicate rows** even within the same branch.
+
+#### 3. Concurrency Anomaly Under `READ COMMITTED` (Two Separate Table Scans)
+- Because `UNION` executes **two separate queries/scans** against `dbo.orders` sequentially, under SQL Server's default locking **`READ COMMITTED`** isolation level (when `READ_COMMITTED_SNAPSHOT` is `OFF`), shared locks are released as each scan moves on.
+- If another transaction **updates** an order's `shipping_date` from `'2026-11-03'` $\rightarrow$ `'2026-11-02'` *after* Branch 1 has already passed that row and *before* Branch 2 reaches it, **Branch 1 never sees it and Branch 2 skips it (`<>` is false)**—so the row disappears completely from the result! *(Under `RCSI` / `SNAPSHOT` / `REPEATABLE READ` / `SERIALIZABLE`, or in a single scan, this window cannot happen.)*
+
+#### 4. Why the Question Mentions "4-Byte `smalldatetime`" (Time Precision, Rounding & Distractor)
+- **What `smalldatetime` actually stores:** `4 bytes` total = **`2 bytes`** for days since `1900-01-01` + **`2 bytes`** for minutes since midnight (`1900-01-01 00:00` through `2079-06-06 23:59`, **1-minute granularity**, rounding seconds `>= :30` **up** to the next minute).
+- **Time-of-day business logic trap:** `'20261102'` implicitly converts to **`2026-11-02 00:00:00`**. Any order shipped later that same day (e.g., `'2026-11-02 14:30'`) fails `=` and falls into the `<>` branch instead. For non-`NULL` rows that doesn't drop them by itself, **but** it breaks any developer assumption that Branch 1 captures *"all orders on Nov 2"*.
+- **Midnight rounding edge case:** Because `smalldatetime` rounds `>= :30` seconds up, a row inserted as `'2026-11-01 23:59:30'` is physically stored as **`2026-11-02 00:00:00`** and unexpectedly matches Branch 1!
+- **Format safety note (Why `'20261102'` has no separator):** Unseparated `YYYYMMDD` (`'20261102'`) is always interpreted safely regardless of `SET DATEFORMAT` / login language. By contrast, hyphenated `'2026-11-02'` on `smalldatetime`/`datetime` flips to **`February 11, 2026`** under `SET DATEFORMAT dmy` (Danish/UK settings)—verified below on `.\EXO`! *(In this query `'20261102'` is written safely, making `smalldatetime` partly an interview distractor from the `NULL`/`UNION`/locking issues.)*
+
+#### Summary: When Could It Ever Be Certain?
+Only if **all three** hold simultaneously:
+1. `shipping_date` has a **`NOT NULL`** constraint,
+2. `order_id` (or `(order_id, shipping_date)`) has a **`PRIMARY KEY` / `UNIQUE`** constraint, **and**
+3. It executes under a **snapshot/repeatable-consistent isolation level** (`READ_COMMITTED_SNAPSHOT ON`, `SNAPSHOT`, `REPEATABLE READ`, or `SERIALIZABLE`).
+
+#### Live Verification on `.\EXO`
+```sql
+SET NOCOUNT ON;
+DECLARE @orders TABLE (order_id INT NOT NULL, shipping_date SMALLDATETIME NULL);
+INSERT INTO @orders VALUES
+  (1, '2026-11-02 00:00'),
+  (2, '2026-11-02 14:30'),
+  (3, '2026-11-03 09:00'),
+  (4, NULL),
+  (1, '2026-11-02 00:00'),     -- duplicate row without PK
+  (5, '2026-11-01 23:59:30');  -- rounds UP to 2026-11-02 00:00!
+
+-- Actual rows = 6, but UNION query returns only 4 (drops NULL Order 4 AND collapses duplicate Order 1!)
+SELECT 'ActualRowCount' AS CheckName, COUNT(*) AS Cnt FROM @orders
+UNION ALL
+SELECT 'UnionQueryCount', COUNT(*) FROM (
+    SELECT order_id, shipping_date FROM @orders WHERE shipping_date = '20261102'
+    UNION
+    SELECT order_id, shipping_date FROM @orders WHERE shipping_date <> '20261102'
+) q;
+
+-- Even SET ANSI_NULLS OFF still drops NULL against a date literal (returns 5 of 6 under UNION ALL)
+SET ANSI_NULLS OFF;
+SELECT 'AnsiNullsOffCount' AS CheckName, COUNT(*) AS Cnt FROM (
+    SELECT order_id, shipping_date FROM @orders WHERE shipping_date = '20261102'
+    UNION ALL
+    SELECT order_id, shipping_date FROM @orders WHERE shipping_date <> '20261102'
+) q2;
+SET ANSI_NULLS ON;
+
+-- DATEFORMAT dmy trap check: '20261102' stays Nov 2, whereas '2026-11-02' flips to Feb 11!
+SET DATEFORMAT dmy;
+SELECT CAST('20261102' AS SMALLDATETIME) AS UnseparatedISO,
+       CAST('2026-11-02' AS SMALLDATETIME) AS HyphenatedDMY_Trap;
+SET DATEFORMAT mdy;
+
+-- Safe single-scan alternative (never drops NULLs, never collapses rows, captures all of Nov 2!)
+SELECT order_id, shipping_date,
+       CASE
+           WHEN shipping_date >= '20261102' AND shipping_date < '20261103' THEN 'Shipped_2026_11_02'
+           WHEN shipping_date IS NULL THEN 'Not_Shipped_Yet'
+           ELSE 'Other_Date'
+       END AS SafeCategory
+FROM @orders
+ORDER BY order_id;
+```
+- **Observed Results on `.\EXO`:**
+  - `ActualRowCount = 6`, `UnionQueryCount = 4` (Order `4` with `NULL` lost + duplicate Order `1` collapsed).
+  - `AnsiNullsOffCount = 5` (even with `ANSI_NULLS OFF` and `UNION ALL`, `NULL` Order `4` is still lost).
+  - `Order 5` (`'2026-11-01 23:59:30'`) stored and returned as **`2026-11-02 00:00:00`**.
+  - Under `SET DATEFORMAT dmy`: `UnseparatedISO = 2026-11-02 00:00:00`, `HyphenatedDMY_Trap = 2026-02-11 00:00:00`.
+- **Best Practice Fix:** Never split one table into two `UNION` scans for a complement filter—read the table **once** (`SELECT order_id, shipping_date FROM dbo.orders;`), use a **half-open range** (`>= '20261102' AND < '20261103'`) if classifying full calendar days, or use **`UNION ALL`** + **`IS DISTINCT FROM`** (SQL Server 2022–2025, from **Step 16.3**) if two branches are strictly required.
+
+
+
 
